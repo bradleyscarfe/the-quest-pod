@@ -22,6 +22,7 @@
 - Breadcrumbs without a known giver: 17 of them now have one. When a breadcrumb is still open and the guide doesn't know who gives it, the next quest waits all the same, and the step says "Not known who gives it".
 - Skip a breadcrumb and the guide goes on with the quest it leads to, instead of leaving that out too.
 - Fix: a breadcrumb the game has closed, because you took or did the quest it leads to, is no longer offered.
+- Fix: a breadcrumb that the game has in two versions, such as Just Compensation, is in the guide once.
 - Items a quest needs first: when something has to be in your bags before an objective can be done, getting it is a step of its own before that objective, with who drops or sells it or where it lies. Several items have a line each. This is in all guides, for every quest where the data knows the item and what has it.
 - There is no step for an item you have. Lose it before the objective is done and the step comes back, after two minutes if you may just have used it.
 - Items you can buy at the auction house stay on the shopping list. The step is only there when you didn't buy them.

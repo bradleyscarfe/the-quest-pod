@@ -9,7 +9,8 @@ Two kinds, by what the data says about the quest it leads to:
   - it needs one of several quests, and this is one of them (QuestieDB's next quest in the chain): both can
     be done, so it goes in `first`: to be done before those quests, though they don't close it.
 A breadcrumb without a known giver gets that of its other version, when it has one: the same quest for the
-same characters, under another number. Only one of the two is given, so they close each other.
+same characters, under another number. Only one of the two is given, so they close each other. So do two
+breadcrumbs to one quest that are the same in all of that and ask for the same things.
 """
 import os
 import re
@@ -42,8 +43,7 @@ def link(quests, att_next):
         t = r["nxt"]
         if t in quests and (b, t) not in found:
             found[b, t] = "first" if b in quests[t]["pre_any"] else "closed"
-    done = {"closed": [], "first": [], "giver": []}
-    crumbs = set()
+    done = {"closed": [], "first": [], "giver": [], "versions": []}
     for (b, t), kind in sorted(found.items()):
         if b == t or b not in quests or t not in quests:
             continue
@@ -63,20 +63,35 @@ def link(quests, att_next):
         else:
             x["bc_for"] = t
         x["flags"] |= FL_BREADCRUMB
-        crumbs.add(b)
         done[kind].append(f"{b} {x['name']}: {t} {y['name']}")
     races = {1: ALLIANCE, 2: HORDE}
+
+    def same(x, r):
+        """Whether two quests are versions of one: the same name, characters, quests before them and things to bring."""
+        return (all(r[f] == x[f] for f in ("name", "classes", "pre_all", "pre_any", "obj_item"))
+                and (r["races"] or races.get(r["side"], 0)) == (x["races"] or races.get(x["side"], 0)))
+
+    def close(a, b):
+        x, y = quests[a], quests[b]
+        x["excl"], y["excl"] = sorted({*x["excl"], b}), sorted({*y["excl"], a})
+
+    leads = lambda x: {x["bc_for"], *x["first"]} - {0}
+    crumbs = {b for b, r in quests.items() if r["flags"] & FL_BREADCRUMB and not r["flags"] & (FL_UNAVAILABLE | FL_REPEATABLE)}
+    for b in sorted(crumbs):
+        for c in sorted(crumbs):
+            x, y = quests[b], quests[c]
+            if (c > b and x["name"] == y["name"] and x["obj_item"] and same(x, y) and leads(x) & leads(y)
+                    and not (c in x["excl"] and b in y["excl"])):
+                close(b, c)
+                done["versions"].append(f"{b} {x['name']}: {c}")
     for b in sorted(crumbs):
         x = quests[b]
         if x["st_npc"] or x["st_obj"] or x["st_item"]:
             continue
-        twins = [q for q, r in quests.items() if r["st_npc"] and not r["flags"] & FL_UNAVAILABLE
-                 and all(r[f] == x[f] for f in ("name", "classes", "pre_all", "pre_any", "obj_item"))
-                 and (r["races"] or races.get(r["side"], 0)) == (x["races"] or races.get(x["side"], 0))]
+        twins = [q for q, r in quests.items() if r["st_npc"] and not r["flags"] & FL_UNAVAILABLE and same(x, r)]
         if len(twins) == 1:
-            y = quests[twins[0]]
-            x["st_npc"] = list(y["st_npc"])
-            x["excl"], y["excl"] = sorted({*x["excl"], twins[0]}), sorted({*y["excl"], b})
+            x["st_npc"] = list(quests[twins[0]]["st_npc"])
+            close(b, twins[0])
             done["giver"].append(f"{b} {x['name']}: {x['st_npc']}, as {twins[0]}")
     return done
 

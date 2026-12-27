@@ -164,7 +164,7 @@ for n,key in ipairs(keys) do if n%parts==part and (not os.getenv("KEY") or os.ge
             for _,y in ipairs(st2.steps) do if not y.optional and not QCG:StepDone(y) then x=y break end end
             stop,last,took=st2,st2,x.qid
             if x.spot and x.spot.x then here={x.spot.map,x.spot.x,x.spot.y} end
-            if QCG:Status(x.qid)~=(x.kind=="accept" and "available" or "active") then error("not possible after picking: "..x.kind.." "..x.qid) end
+            if QCG:Status(x.qid)~=((x.kind=="accept" or x.fetch) and "available" or "active") then error("not possible after picking: "..x.kind.." "..x.qid) end
             if x.kind=="accept" and x.qid~=other then goto_next=true end
           elseif other and offered%3==2 then took=other elsewhere=elsewhere+1 end -- take another one in the game, without telling the guide
         end
