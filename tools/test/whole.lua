@@ -1,6 +1,8 @@
 -- Plays one character through the whole game with the guide, level by level, and counts what can't be
 -- done any more at the end, and why. Run from the repo's root:
 --   lua5.1 tools/test/whole.lua <Alliance|Horde> <race id> <class id> [seed: the order of the zones]
+-- It fails when a quest was lost, a breadcrumb was passed over that could still be done, or an objective was
+-- come to without what it needs in the bags.
 local side, race, class, seed = arg[1], tonumber(arg[2]), tonumber(arg[3]), tonumber(arg[4] or 1)
 local src = io.open("tools/test/run.lua"):read("*a")
 local i = src:find("\nlocal function fire%(")
@@ -41,6 +43,15 @@ for qid, q in pairs(QCG.Quests) do
         for _, id in ipairs(type(list) == "table" and list or { list }) do shuts[id] = shuts[id] or {}; shuts[id][qid] = true end
     end
 end
+-- From the data: { [quest] = the breadcrumbs that lead on to it }.
+local crumbs, passed = {}, {}
+local without, got = {}, {} -- objectives done without what they need; the quests that need something
+for qid, q in pairs(QCG.Quests) do
+    local to = { unpack(q[F.first] or {}) }
+    if q[F.bc_for] then to[#to + 1] = q[F.bc_for] end
+    if QCG:HasFlag(qid, FLAG.BREADCRUMB) then for _, id in ipairs(q[F.excl] or {}) do to[#to + 1] = id end end
+    for _, id in ipairs(to) do crumbs[id] = crumbs[id] or {}; crumbs[id][qid] = true end
+end
 local function act(x)
     if x.spot and x.spot.x then here = { x.spot.map, x.spot.x, x.spot.y } end
     if x.errand == "auction" then fire("AUCTION_HOUSE_CLOSED"); runTimers(); return end
@@ -50,12 +61,24 @@ local function act(x)
     for id in pairs(shuts[x.qid] or {}) do could[id] = not rival[id] and QCG:CanStillDo(id) and QCG:Status(id) end
     if x.kind == "accept" then
         if FLAGGED[x.qid] and not QCG:HasFlag(x.qid, FLAG.REPEATABLE) then error("done already: " .. x.qid) end
+        for id in pairs(crumbs[x.qid] or {}) do
+            if not rival[id] and not QCG:IsRepeatable(id) and (QCG:CanStillDo(id) or QCG:Status(id) == "available") then
+                passed[#passed + 1] = ("%d %s, for %d %s"):format(id, QCG:Name(id), x.qid, QCG:Name(x.qid))
+            end
+        end
         LOG[#LOG + 1] = x.qid
     elseif x.fetch then BAGS[x.target.item] = x.target.count
-    elseif x.kind == "do" then READY[x.qid] = true
+    elseif x.target and x.target.need then BAGS[x.target.item] = 40
+    elseif x.kind == "do" then
+        for _, t in pairs(x.target.needs or {}) do
+            if QCG:ItemCount(t.item) == 0 then without[#without + 1] = ("%d %s: %s, without %s"):format(x.qid, QCG:Name(x.qid), x.target.label, t.name) end
+            got[x.qid] = true
+        end
+        READY[x.qid] = true
     else
         for n, q in ipairs(LOG) do if q == x.qid then table.remove(LOG, n); break end end
         FLAGGED[x.qid] = true
+        for _, t in ipairs(QCG:ObjectiveTargets(x.qid)) do if t.need then BAGS[t.item] = nil end end
         fire("QUEST_TURNED_IN", x.qid)
     end
     fire("QUEST_LOG_UPDATE"); runTimers()
@@ -121,4 +144,10 @@ for _, why in ipairs(whys) do
         for _, qid in ipairs(list[why]) do io.write("        ", qid, " ", QCG:Name(qid), "  (", tostring(select(2, QCG:Status(qid))), ")", lost[qid] and "  by " .. lost[qid] or "", "\n") end
     end
 end
+local needing = 0
+for _ in pairs(got) do needing = needing + 1 end
+io.write(("%d quests with something to get for them first\n"):format(needing))
+for _, line in ipairs(passed) do io.write("PASSED OVER ", line, "\n") end
+for _, line in ipairs(without) do io.write("DONE WITHOUT ", line, "\n") end
+os.exit((count.LOST or #passed > 0 or #without > 0 or needing == 0) and 1 or 0)
 ]==]))(side, race, class, seed)

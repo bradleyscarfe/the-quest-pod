@@ -231,9 +231,8 @@ function QCG:BuildGuide(key, from, order, how)
         -- What this quest closes (a breadcrumb into it, an earlier errand) has to be done first, or it is lost.
         if not rules and self:Status(qid) ~= "active" and not self:IsFailed(qid) then
             for _, b in ipairs(self:DoBefore(qid)) do
-                local crumb = self:Get(b, "bc_for") == qid
-                if want(b, crumb and "Breadcrumb to " .. name or "Closed by " .. name, true) then d[#d + 1] = b
-                elseif self:CanStillDo(b) then return drop() end
+                if want(b, (self:LeadsTo(b, qid) and "Breadcrumb to " or "Closed by ") .. name, true) then d[#d + 1] = b
+                elseif self:HoldsBack(b, qid) then return drop() end
             end
         end
         -- What is only given while you have this one has to be done before this is handed in.
@@ -530,7 +529,62 @@ local function allSpawns(kind, id)
     return out
 end
 
--- A quest's objectives, each with every place it can be done: { label, name, spots }.
+-- Where an item is found: every place, and { "n" or "o", id } of what has it. At most six of a kind. `sold`: also who
+-- sells it, as { "n", id, true }. Third value: the name of the first.
+local function sourcesOf(id, sold)
+    local item = QCG.Items[id]
+    local spots, ents, first = {}, {}, nil
+    for i, kind in ipairs({ "n", "o", sold and "n" }) do
+        for n, e in ipairs(item and item[({ 2, 3, 6 })[i]] or {}) do
+            if n > 6 then break end
+            if i ~= 3 or QCG:CanMeet(e) then
+                first = first or (kind == "n" and QCG:NpcName(e) or QCG:ObjectName(e))
+                ents[#ents + 1] = { kind, e, i == 3 or nil }
+                for _, sp in ipairs(allSpawns(kind == "n" and "npc" or "obj", e)) do spots[#spots + 1] = sp end
+            end
+        end
+    end
+    return spots, ents, first
+end
+
+-- What has to be in your bags before some of a quest's objectives can be done, as targets: where the data knows what
+-- has it. `own`: those objectives. Each of them gets `needs`, the ones it waits for by their item, and each needed
+-- item gets `before`, the objectives that wait for it. One that is done with the same mobs or things doesn't wait.
+local function neededTargets(q, own)
+    local out = {}
+    local function has(list, id) for _, v in ipairs(list or {}) do if v == id then return true end end end
+    for _, id in ipairs(#own > 0 and q[F.need] or {}) do
+        local spots, ents, from = sourcesOf(id, true)
+        -- Of several that have it, the ones the quest is about.
+        for i = 1, #(q[F.obj_kill] or {}), 2 do
+            local mob = q[F.obj_kill][i]
+            if has(QCG.Items[id] and QCG.Items[id][2], mob) then
+                spots, ents, from = allSpawns("npc", mob), { { "n", mob } }, QCG:NpcName(mob)
+            end
+        end
+        if #ents > 0 and not has(q[F.st_item], id) then
+            local name = QCG:ItemName(id)
+            local t = { label = "Get " .. name .. " from " .. from, name = name, spots = spots, ents = ents, item = id, count = 1,
+                need = true, before = {}, alone = #q[F.need] == 1 and own or nil }
+            for _, o in ipairs(own) do
+                local same = false
+                for _, a in ipairs(o.ents or {}) do
+                    for _, b in ipairs(ents) do same = same or not b[3] and a[1] == b[1] and a[2] == b[2] end
+                end
+                if not same then
+                    o.needs = o.needs or {}
+                    o.needs[id] = t
+                    t.before[#t.before + 1] = o
+                end
+            end
+            out[#out + 1] = t
+        end
+    end
+    return out
+end
+
+-- A quest's objectives, each with every place it can be done: { label, name, spots }. What it needs for them in your
+-- bags comes first (neededTargets).
 local function objectiveTargets(qid)
     local q = QCG.Quests[qid]
     local kill, items, objs, go = q[F.obj_kill], q[F.obj_item], q[F.obj_obj], q[F.obj_go]
@@ -541,21 +595,8 @@ local function objectiveTargets(qid)
             spots = allSpawns("npc", kill[i]), ents = { { "n", kill[i] } } }
     end
     for i = 1, #(items or {}), 2 do
-        local item = QCG.Items[items[i]]
         local name = QCG:ItemName(items[i])
-        local spots, from, ents = {}, nil, {}
-        for n, id in ipairs(item and item[2] or {}) do
-            if n > 6 then break end
-            from = from or QCG:NpcName(id)
-            ents[#ents + 1] = { "n", id }
-            for _, sp in ipairs(allSpawns("npc", id)) do spots[#spots + 1] = sp end
-        end
-        for n, id in ipairs(item and item[3] or {}) do
-            if n > 6 then break end
-            from = from or QCG:ObjectName(id)
-            ents[#ents + 1] = { "o", id }
-            for _, sp in ipairs(allSpawns("obj", id)) do spots[#spots + 1] = sp end
-        end
+        local spots, ents, from = sourcesOf(items[i])
         out[#out + 1] = { label = "Get " .. name .. (from and (" from " .. from) or ""), name = name, spots = spots, ents = ents,
             item = items[i], count = items[i + 1] or 1 }
     end
@@ -582,7 +623,9 @@ local function objectiveTargets(qid)
             out[1] = { label = "Explore", name = nil, spots = {} }
         end
     end
-    return out
+    local first = q[F.need] and neededTargets(q, out) or {}
+    for _, t in ipairs(out) do first[#first + 1] = t end
+    return first
 end
 function QCG:ObjectiveTargets(qid) return objectiveTargets(qid) end -- for tools/test/run.lua
 
@@ -717,9 +760,51 @@ local function lineFor(live, name)
     return best
 end
 
+-- How many of a needed item it takes: one, as the data doesn't say. But when it is all the quest needs, one for each
+-- thing left to use it on, or for each thing left to make of it.
+local function neededCount(qid, t)
+    local own, n = t.alone or {}, 0
+    for _, o in ipairs(own) do
+        if o.verb == "use" then
+            if not QCG:ObjectiveDone(qid, o) then n = n + 1 end
+        else
+            n = o.item and #own == 1 and o.count - QCG:ItemCount(o.item) or 0
+            break
+        end
+    end
+    return math.max(1, n)
+end
+
+-- Whether a needed item is in your bags, or what it was for is done. One you just used isn't got again while that
+-- goes on, such as a fight with what came of it: not for two minutes, unless the quest moved on and wants more.
+local USED = 120 -- seconds
+local lastHad = {} -- [quest:item] = { at = when, said = the quest's objectives then }
+local function neededDone(qid, t)
+    local key, said = qid .. ":" .. t.item, {}
+    for i, o in ipairs(QCG:IsInLog(qid) and QCG:LiveObjectives(qid) or {}) do said[i] = o[1] end
+    said = table.concat(said, "|")
+    if QCG:ItemCount(t.item) >= neededCount(qid, t) then
+        lastHad[key] = { at = GetTime(), said = said }
+        return true
+    end
+    if not QCG:IsInLog(qid) then return false end
+    local left = #t.before == 0
+    for _, o in ipairs(t.before) do left = left or not QCG:ObjectiveDone(qid, o) end
+    local had = lastHad[key]
+    return not left or had ~= nil and GetTime() - had.at < USED and had.said == said
+end
+-- Whether something an objective needs has to be got first.
+local function needsFirst(qid, target)
+    for _, t in pairs(target and target.needs or {}) do
+        if not QCG:ObjectiveDone(qid, t) then return true end
+    end
+    return false
+end
+
 -- Whether the game says one objective of a quest is done (matched by name), or the whole quest is.
 function QCG:ObjectiveDone(qid, target)
     if self:IsLogComplete(qid) then return true end
+    if target.need then return neededDone(qid, target) end
     if not self:IsInLog(qid) then -- bought or found before the quest is taken
         return target.item ~= nil and self:ItemCount(target.item) >= (target.count or 1)
     end
@@ -754,6 +839,9 @@ QCG.THINK_ROUNDS = 10 -- how often a better route is looked for, with time to th
 local ENTER = 3000 -- yards that going into a dungeon, or out, counts as: once in, everything there is done
 local CAMPS = 10 -- so many of an objective's camps are tried for a place in the route
 local LOG_ROOM = 0.25 -- the part of the quest log that quests gathered beforehand leave free
+
+-- Whether an objective can only be done with what another step of the quest gets (neededTargets).
+local function waitsOn(x, y) return x.target and x.target.needs and y.target and x.target.needs[y.target.item] == y.target or false end
 
 -- Whether an objective is something a quest given meanwhile hands you: it has no place of its own.
 local function fromElsewhere(x) return x.kind == "do" and not x.errand and not (x.target and #x.target.spots > 0) end
@@ -908,7 +996,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
                 end
             end
             out[#out + 1] = q.accept
-            if x.kind == "turnin" then for _, y in ipairs(q.dos) do out[#out + 1] = y end end
+            for _, y in ipairs(q.dos) do if x.kind == "turnin" or waitsOn(x, y) then out[#out + 1] = y end end
         end
         return out
     end)
@@ -920,6 +1008,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
             for _, dq in ipairs(givenDuring[x.qid] or {}) do out[#out + 1] = byQuest[dq].accept end
         elseif x.kind == "do" then
             out[1] = x.fetch and q.accept or q.turnin
+            for _, y in ipairs(q.dos) do if waitsOn(y, x) then out[#out + 1] = y end end
         else
             for _, dq in ipairs(dependents[x.qid] or {}) do out[#out + 1] = byQuest[dq].accept end
             for _, dq in ipairs(finishes[x.qid] or {}) do
@@ -1393,7 +1482,7 @@ function QCG:KeepStepOrder(steps, deps)
         for _, y in ipairs(byQuest[x.qid]) do
             if y ~= x and not emitted[y] then
                 if (x.kind == "do" and not x.fetch and y.kind == "accept") or (x.kind == "turnin" and y.kind ~= "turnin")
-                    or x.kind == "accept" and y.fetch then return false end
+                    or x.kind == "accept" and y.fetch or waitsOn(x, y) then return false end
             end
         end
         local function out(list, kind)
@@ -1490,12 +1579,12 @@ local function howTo(t, at, most)
             local d = at and at.cont and distance(at, sp)
             if d and (not best or d < best) then best = d end
         end
-        here[#here + 1] = { kind = e[1], id = e[2], d = best or FAR, n = n }
+        here[#here + 1] = { kind = e[1], id = e[2], d = best or FAR, n = n, sells = e[3] }
     end
     table.sort(here, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.n < b.n end)
     local function verb(e)
         if e.kind == "o" then return "Collect" end
-        return handsOut(e.id) and "Get" or "Kill"
+        return e.sells and "Buy" or handsOut(e.id) and "Get" or "Kill"
     end
     local how, names, more, listed = verb(here[1]), {}, false, {}
     for k, e in ipairs(here) do
@@ -1505,8 +1594,8 @@ local function howTo(t, at, most)
             if #names < (most or 3) then names[#names + 1] = name else more = true end
         end
     end
-    return { how = how, names = names, more = more, kind = how == "Kill" and "foe" or how == "Get" and "friend" or "object",
-        icon = how == "Get" and "talk" or "loot" }
+    return { how = how, names = names, more = more, kind = how == "Kill" and "foe" or how == "Collect" and "object" or "friend",
+        icon = how == "Buy" and "buy" or how == "Get" and "talk" or "loot" }
 end
 
 -- How a step's objective is done, worked out once for each place: it looks at every spawn of every source.
@@ -1573,7 +1662,7 @@ local offset = 0 -- rows scrolled past
 local function doableNow(x)
     if x.kind == "accept" then return QCG:Status(x.qid) == "available" and not QCG:FetchLeft(x.qid) end
     if x.fetch or x.errand then return not QCG:StepDone(x) end
-    if x.kind == "do" then return QCG:IsInLog(x.qid) and not QCG:StepDone(x) end
+    if x.kind == "do" then return QCG:IsInLog(x.qid) and not QCG:StepDone(x) and not needsFirst(x.qid, x.target) end
     return QCG:IsLogComplete(x.qid)
 end
 
@@ -1672,6 +1761,8 @@ function nextStop(steps, last)
         return stop
     end
     local anchor = hub or first.spot
+    local inPlan = {}
+    for _, x in ipairs(steps) do inPlan[x.qid] = true end
     local function near(sp, yards) return sp and sp.cont and (distance(anchor, sp) or FAR) <= yards end
 
     -- Whether a quest can be taken or handed in once what the stop already holds is done.
@@ -1695,7 +1786,7 @@ function nextStop(steps, last)
         end
         if QCG:FetchLeft(x.qid) then return false end
         for _, b in ipairs(QCG:DoBefore(x.qid)) do
-            if not turned[b] and QCG:CanStillDo(b) then return false end
+            if not turned[b] and QCG:HoldsBack(b, x.qid) and (QCG:GuideMode() == "complete" or inPlan[b]) then return false end
         end
         local st = QCG:Status(x.qid)
         if st == "available" then return true end
@@ -1806,8 +1897,6 @@ function nextStop(steps, last)
         end
     end
     -- Quests of another zone given out nearby, but only in the zone you're doing, not where you pass through.
-    local inPlan = {}
-    for _, x in ipairs(steps) do inPlan[x.qid] = true end
     -- One that isn't planned must not close one that is, or one you picked.
     local function closesPlanned(qid)
         for _, other in ipairs(QCG:RivalsOf(qid)) do
@@ -2018,7 +2107,12 @@ function QCG.KeepOrder(steps, order)
         if k then at[k], where[k] = i, tonumber(n) end
     end
     for i, x in ipairs(steps) do
-        if not at[stepKey(x)] then return nil end
+        local key = stepKey(x)
+        for _, y in ipairs(not at[key] and x.target and x.target.need and steps or {}) do -- lost since: right before what waits for it
+            local before = waitsOn(y, x) and at[stepKey(y)]
+            if before and before - 0.5 < (at[key] or before) then at[key] = before - 0.5 end
+        end
+        if not at[key] then return nil end
         out[i] = x
     end
     table.sort(out, function(a, b) return at[stepKey(a)] < at[stepKey(b)] end)
@@ -2471,6 +2565,7 @@ function QCG:CurrentStop()
                 going = true
                 -- The quest failed or was dropped: it has to be taken again before this can be done.
                 lost = lost or x.kind ~= "accept" and not x.fetch and not taking[x.qid] and self:Status(x.qid) ~= "active"
+                lost = lost or needsFirst(x.qid, x.target) -- what it takes is no longer in your bags
             end
         end
         if going and not lost then
@@ -2798,7 +2893,7 @@ function QCG:PrepItems(steps)
     end
     for _, x in ipairs(steps) do
         local t = x.kind == "do" and x.target or x.starter
-        if t and t.item then add(t.item, t.count or 1, x.qid) end
+        if t and t.item and not t.need then add(t.item, t.count or 1, x.qid) end -- what is needed is added below
         if not x.errand and x.kind ~= "turnin" and not seen[x.qid] then
             seen[x.qid] = true
             for _, id in ipairs(self:Get(x.qid, "need") or {}) do add(id, nil, x.qid) end
@@ -2919,10 +3014,10 @@ local function objectiveLines(x, add)
     if x.errand then return line(howFor(x, t).icon, objectiveText(x, t), nil, nil, done) end
     local live = QCG:IsInLog(x.qid) and QCG:LiveObjectives(x.qid) or {}
     if t and t.name then
-        local own, have, need = x.target and lineFor(live, t.name), nil, nil
+        local own, have, need = x.target and not t.need and lineFor(live, t.name), nil, nil
         if own then _, have, need = splitCount(own[1]) end
         if not need and t.verb ~= "go" then
-            need = t.count or 1
+            need = t.need and neededCount(x.qid, t) or t.count or 1
             have = t.item and math.min(QCG:ItemCount(t.item), need) or 0
         end
         if x.starter then done = done or have >= need end

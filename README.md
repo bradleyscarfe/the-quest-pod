@@ -79,8 +79,13 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
 - Leave for another zone or log out, and the guide goes on where you left off when you come
   back: the route and the last step you did are kept for each character and zone.
 - A failed quest comes back as a step: abandon it, take it again, do it again.
+- What has to be in your bags before an objective can be done (a key, bait, something to put on a grave) is a step before
+  that objective, where the data knows what has it. It is gone while you have the item. Lose it and the step comes back,
+  though not for two minutes when you may just have used it.
 - No quest is lost: a quest that would close another one (a breadcrumb into it, an earlier
   errand) isn't a step until that one is done, and until then the list says what to do first.
+  A breadcrumb comes first also when the game would still give it afterwards, and when nobody knows who gives it.
+  Skip it and the guide goes on with the quest it leads to.
   The same goes for timing: a quest only given while another is in your log, or only until
   another is handed in, gets its place before that one is handed in.
 - The skip button at the top skips the step you're on. That leaves its quests, and those that need them,
@@ -182,7 +187,7 @@ and `ThePodOptions` for the settings and the quest list, and `THEME=light` befor
 `tools/test/formula.lua` checks the route of every guide against the rules above, `tools/test/zones.lua` plays every
 guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60,
 `tools/test/whole.lua` one character through the whole game, `tools/test/tabs.lua` opens, changes between and closes several guides, `tools/test/flights.lua` tries which flight paths you know, and `tools/test/talk.lua` tries the automation with quest
-givers and flight masters; how to run each is at its top.
+givers and flight masters, and `tools/test/first.lua` every breadcrumb and every item a quest needs first; how to run each is at its top.
 
 ## Licence
 
