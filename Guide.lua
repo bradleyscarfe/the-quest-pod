@@ -12,7 +12,7 @@ local WIDTH, HEIGHT = Widget.SMALL_WIDTH, Widget.WINDOW_HEIGHT -- HEIGHT: at mos
 local EDGE = PAD + LINE -- from the window's side to the steps
 local TABS = Widget.HEADER_HEIGHT -- the tabs at the top, one for each guide that is open
 local STATUS, BAR_ROOM = 56, SPACE.s12 -- how much is done and the buttons for it, under the tabs; and the bar under that
-local TOP = LINE + TABS + STATUS + BAR_ROOM -- what is over the steps: see setTitle
+local TOP = LINE + TABS + STATUS + BAR_ROOM -- what is over the steps: see drawHeader
 local PANE = WIDTH - 2 * EDGE
 
 local FAR = 20000 -- yards: another continent, or no known place
@@ -3038,29 +3038,26 @@ do
     QCG.GuideTabs = function() return tabs, tabRow end -- for tools/test
 end
 
--- Puts the window where it goes. The top of the list is what stays in its place, whatever the header over it holds: a third
--- down the screen, with the window two thirds across, until you drag it somewhere else.
+-- Where the window goes. The first of what stays when it fades has its top a third down the screen, as the compass has, and
+-- the window begins two thirds across. `lead` is how far that first thing is from the window's top. Once you have dragged the
+-- window, `guideAt` is where that thing is, from the top left of the screen.
+local lead = TOP + PAD
 local function seat()
-    local at = QCG.db.guidePlace or { UIParent:GetWidth() * 2 / 3, UIParent:GetHeight() * 2 / 3 }
+    local at = QCG.db.guideAt or { UIParent:GetWidth() * 2 / 3, -UIParent:GetHeight() / 3 }
     frame:ClearAllPoints()
-    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(at[1] + 0.5), math.floor(at[2] + 0.5) + TOP + PAD)
+    frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", math.floor(at[1] + 0.5), -math.floor(0.5 - at[2]) + lead)
 end
 
-local function setTitle(withBar)
-    bar:SetShown(withBar)
-    local height = TABS + STATUS + (withBar and BAR_ROOM or 0)
-    if TOP == LINE + height then return end
-    frame.header:SetHeight(height)
-    TOP = LINE + height
-    if not frame.moving then seat() end
-end
 local function drawHeader()
     local key, mode = QCG.db.guideZone, QCG:GuideMode()
     local group = key and QCG:GuideGroup(key)
     drawTabs()
     local levelling = mode == "level" or key ~= nil and QCG:IsForXP(key)
     local goal = QCG:NextDungeon()
-    setTitle(group ~= nil and not (levelling or goal))
+    local counts = group ~= nil and not (levelling or goal)
+    bar:SetShown(counts)
+    TOP = LINE + TABS + STATUS + (counts and BAR_ROOM or 0)
+    frame.header:SetHeight(TOP - LINE)
     if not group then
         sub:SetText(mode ~= "complete" and QCG:LegState() or "No guide open. The + above starts one.")
         return
@@ -3073,7 +3070,7 @@ local function drawHeader()
         end
         local count = n .. " " .. (n == 1 and "quest" or "quests")
         if goal and not QCG:CurrentStop() then sub:SetText(QCG:LegState())
-        elseif goal and n > 0 then sub:SetText(string.format("%s to level %d for %s", count, goal.level, goal.name))
+        elseif goal and n > 0 then sub:SetText(string.format("%s to level %d", count, goal.level))
         else sub:SetText(n > 0 and "Levelling, " .. count .. " to do here" or QCG:LegState() or "Levelling") end
         return
     end
@@ -3213,7 +3210,7 @@ function QCG:StepIcon()
     if not x then return end
     local legs, flying = self:TravelNow()
     if legs[1] and not flying and legs[1].how ~= "Walk" then return legs[1].how:lower() end
-    if x.spot.inside then return "goto" end -- the way in
+    if x.spot.inside then return "dungeon" end -- the way in
     if x.kind == "turnin" or x.kind == "accept" and (not x.starter or inBags(x)) then return x.kind end
     local target = x.target or x.starter
     local h = target and howFor(x, target)
@@ -3326,7 +3323,7 @@ local function sectionsOf(steps, map)
     for _, x in ipairs(steps) do
         local target = x.target or x.starter
         if x.spot and x.spot.inside then
-            if x.spot.map == map then add("door", "goto", x, nil, x.spot); byId.door.icon = "goto" end
+            if x.spot.map == map then add("door", "dungeon", x, nil, x.spot); byId.door.icon = "dungeon" end
         elseif isTalk(x) then
             local kind = x.kind == "turnin" and select(6, QCG:EnderOf(x.qid)) or x.kind == "accept" and (x.giver or (QCG:StarterOf(x.qid)))
             if x.spot and x.spot.map == map and x.spot.cont then
@@ -3355,6 +3352,9 @@ local function sectionsOf(steps, map)
     return out
 end
 
+-- The place where a ride leaves, as a section.
+function QCG.tripSection(leg) return { id = "trip", icon = leg.how:lower(), title = leg.from.name, steps = {}, at = leg.from } end
+
 -- The step you're on, for the maps: a key that says whether it changed, the map, and its sections. Nil when
 -- there is nothing to show.
 function QCG:StepPlaces()
@@ -3365,8 +3365,7 @@ function QCG:StepPlaces()
     if flying then return end
     if leg and leg.how ~= "Walk" then
         if not (leg.from.map and leg.from.cont) then return end
-        return "trip " .. leg.from.name .. leg.from.map, leg.from.map,
-            { { id = "trip", icon = leg.how:lower(), title = leg.from.name, steps = {}, at = leg.from } }
+        return "trip " .. leg.from.name .. leg.from.map, leg.from.map, { QCG.tripSection(leg) }
     end
     local map = stop.spot.map
     if not map then return end
@@ -3394,6 +3393,63 @@ function QCG:StepPlaces()
         if s.pin then key = key .. "@" .. s.pin.x .. "," .. s.pin.y end
     end
     return key, map, sections
+end
+
+do
+-- Whether a step is done where the one you're on is: near it, or on the same ground.
+local function atStop(stop, x)
+    if (distance(stop.spot, x.spot) or FAR) <= NEARBY then return true end
+    local function ground(a, b) return gathers(a) and QCG:ObjectiveOverlaps(a.target or a.starter, b.spot) end
+    return ground(x, stop) or stop.steps[1] ~= nil and ground(stop.steps[1], x)
+end
+
+-- Where to go after the step you're on, for the maps (Map.lua), so that you finish it on the right side: the first one in the
+-- guide that is at another place, or where the ride to it leaves. As from StepPlaces, with one section. Nothing on a trip.
+function QCG:NextPlaces()
+    local stop = self:CurrentStop()
+    local legs, flying = self:TravelNow()
+    if not stop or flying or legs[1] and legs[1].how ~= "Walk" then return end
+    local function placesOf(steps)
+        local map = steps[1] and steps[1].spot and steps[1].spot.map
+        local s = map and sectionsOf(steps, map)[1]
+        if not s then return end
+        s.after, s.paths = true, nil
+        local key = "m" .. map .. (s.pin and "@" .. s.pin.x .. "," .. s.pin.y or "")
+        for _, x in ipairs(s.steps) do key = key .. " " .. stepKey(x) end
+        return key, map, { s }
+    end
+    local onIt, after, plan = {}, stop.after or {}, self:GuidePlan(self.db.guideZone) or {}
+    for _, x in ipairs(stop.steps) do onIt[stepKey(x)] = not x.passed or nil end
+    for _, x in ipairs(after) do onIt[stepKey(x)] = true end
+    local function left(i) -- the others at this place come first, then the rest of the route; nil for one that is done or on now
+        local x = after[i] or plan[i - #after]
+        return not (self:StepDone(x) or i > #after and onIt[stepKey(x)]) and x or nil
+    end
+    local last = #after + #plan
+    for i = 1, last do
+        local x = left(i)
+        if x and x.spot and x.spot.cont and not (inBags(x) or atStop(stop, x)) then
+            local ride = self.Route and self:Route(stop.spot, x.spot)[1]
+            if ride then
+                local from = ride.from
+                if not (from.map and from.cont) or atStop(stop, { spot = from }) then return end
+                local s = self.tripSection(ride)
+                s.after = true
+                return "trip " .. from.name .. from.map, from.map, { s }
+            end
+            local steps = { x }
+            for n = i + 1, last do -- with what is done there at the same time
+                local y = left(n)
+                if y then
+                    if not (sameAction(x, y) and (distance(x.spot, y.spot) or FAR) <= (isTalk(x) and NEARBY or NEARBY_DO)) then break end
+                    steps[#steps + 1] = y
+                end
+            end
+            local key, map, sections = placesOf(steps)
+            if key then return key, map, sections end
+        end
+    end
+end
 end
 
 -- What a section is, in a tooltip: the person and what to do there, or each quest and its line in the guide.
@@ -4020,11 +4076,13 @@ local function wordSize(line)
 end
 
 -- What a section is drawn as, added to `drawn`: { title, icon, note, line } or { line, first, last, skip, active }, each with
--- its height and the gap over it. Lines of one list touch; who they are about, or what to choose between, is the title over it.
+-- its height, the gap over it, and whether it `stays` when the window fades: what you are on now does. Lines of one list touch;
+-- who they are about, or what to choose between, is the title over it.
 local function layOut(s)
+    local stays = s.current or s.stays or false
     local list, head = nil, nil -- the last line added to the list, and the title the next one goes under
     local function title(text, icon, note, line)
-        head = { title = text, icon = icon, note = note, line = line, section = s, height = Widget.TITLE_HEIGHT }
+        head = { title = text, icon = icon, note = note, line = line, section = s, stays = stays, height = Widget.TITLE_HEIGHT }
         list = nil
     end
     local function flush()
@@ -4048,7 +4106,7 @@ local function layOut(s)
             local titled = head or not list and drawn[#drawn] and drawn[#drawn].title and drawn[#drawn].section == s
             flush()
             local size = wordSize(line)
-            local entry = { line = line, section = s, active = line.active, first = not list, last = true,
+            local entry = { line = line, section = s, stays = stays, active = line.active, first = not list, last = true,
                 height = LINE_TOP + size.text + size.note + LINE_TOP, gap = list and BETWEEN or titled and GAP or Widget.BLOCK_GAP }
             if list then list.last = false end
             drawn[#drawn + 1], list = entry, entry
@@ -4232,7 +4290,18 @@ end
 local function draw()
     local items = strip > 0 and strip + 2 * LINE_TOP or 0 -- the list of item buttons, over the steps
     local above, needs = TOP + PAD + (items > 0 and items + PAD or 0), 0
-    for i, entry in ipairs(drawn) do needs = needs + (i > 1 and entry.gap or 0) + entry.height end
+    local first = items > 0 and TOP + PAD or nil -- the first of what stays when the window fades
+    for i, entry in ipairs(drawn) do
+        needs = needs + (i > 1 and entry.gap or 0)
+        if not first and entry.stays and entry.title ~= "" then
+            first = above + needs - (entry.title and (QCG.LABEL - entry.height) / 2 or 0)
+        end
+        needs = needs + entry.height
+    end
+    if (first or above) ~= lead then
+        lead = first or above
+        if not frame.moving then seat() end
+    end
     -- The window is as tall as what it shows, up to HEIGHT; past that the steps scroll, under the item buttons. Those can't
     -- move in a fight, so then it doesn't grow over the bottom of the screen either, where the game would push it up.
     local tall = needs > 0 and above + needs + PAD + LINE or items > 0 and above + LINE or TOP + LINE
@@ -4281,13 +4350,12 @@ local function draw()
         f:Show()
         shown[#shown + 1] = f
         y = y + entry.height
-        -- What you are on now stays when the window fades: its lines as they are, its titles as a label.
-        local stays = entry.section.current or entry.section.stays or false
+        -- Of what stays when the window fades the lines are as they are, and the titles a label.
         if entry.title then
             f.pill:SetText(bare(entry.title))
-            f.pill:SetShown(stays and entry.title ~= "" and y <= room)
+            f.pill:SetShown(entry.stays and entry.title ~= "" and y <= room)
         else
-            f:SetIgnoreParentAlpha(stays)
+            f:SetIgnoreParentAlpha(entry.stays)
         end
         if y <= room then whole = whole + 1 end
     end
@@ -4321,7 +4389,7 @@ do
             return show(1)
         end
         local stays = false -- without anything to stay it doesn't fade
-        for _, entry in ipairs(drawn) do stays = stays or entry.section.current or entry.section.stays or false end
+        for _, entry in ipairs(drawn) do stays = stays or entry.stays end
         local used = frame:IsMouseOver() or frame.moving or tabRow.menu and tabRow.menu:IsShown()
         idle = used and 0 or idle + elapsed
         if faded and (used or not stays) then
@@ -4343,6 +4411,7 @@ function QCG:RefreshGuide()
     local stop = self:CurrentStop() -- first: finishing one plans the rest again
     local steps = self:GuideSteps()
     drawHeader()
+    QCG:TendMop(sub)
     headButtons[1]:SetShown(self.db.guideZone ~= nil)
     skipButton:SetShown(stop ~= nil)
     local right = 0
@@ -4466,13 +4535,8 @@ local function createFrame()
         if UISpecialFrames[i] == "TheQuestPodGuide" then table.remove(UISpecialFrames, i) end
     end
     frame:SetToplevel(false)
-    -- Until 2026-12-28 its top left corner was kept, also where you had never moved it from the middle.
-    local corner = QCG.db.guideCorner
-    if corner and not QCG.db.guidePlace and (math.abs(corner[1] - (UIParent:GetWidth() - WIDTH) / 2) > 2
-        or math.abs(corner[2] - (UIParent:GetHeight() + HEIGHT) / 2 - 20) > 2) then
-        QCG.db.guidePlace = { corner[1], corner[2] - TOP - PAD }
-    end
-    QCG.db.guideCorner, QCG.db.guidePos = nil, nil
+    -- Where it was dragged to before it was in line with the compass.
+    QCG.db.guideCorner, QCG.db.guidePos, QCG.db.guidePlace = nil, nil, nil
     seat()
     local function drop()
         if not frame.moving then return end
@@ -4480,7 +4544,7 @@ local function createFrame()
         frame:SetScript("OnUpdate", nil)
         frame:StopMovingOrSizing()
         local left, top = frame:GetLeft(), frame:GetTop()
-        if left and top then QCG.db.guidePlace = { left, top - TOP - PAD } end
+        if left and top then QCG.db.guideAt = { left, top - lead - UIParent:GetHeight() } end
         seat()
         placeButtons()
     end
@@ -4520,14 +4584,11 @@ local function createFrame()
     end)
     QCG.guideSkipButton = skipButton -- for tools/test
     local options = Widget.IconButton:New(frame.header, "general", function() if QCG.ToggleOptions then QCG:ToggleOptions() end end, "Settings")
-    local cleanUp = Widget.IconButton:New(frame.header, "sort", function() if QCG.ToggleCleanUp then QCG:ToggleCleanUp() end end, function(tip)
-        tip:Title("Clean up")
-        tip:Text("Quests to abandon and old quest items to destroy.")
-    end)
-    headButtons = { replan, skipButton, options, cleanUp } -- from the right
+    local mop = QCG:CreateMop(frame.header)
+    headButtons = { replan, skipButton, options, mop } -- from the right
     sub = Widget.CreateText(frame.header, nil, nil, COLORS.onSurfaceVariant)
     sub:SetPoint("LEFT", frame.header, "TOPLEFT", PAD, -(TABS + SPACE.s8 + Widget.CONTROL_HEIGHT / 2))
-    sub:SetPoint("RIGHT", cleanUp, "LEFT", -SPACE.s8, 0)
+    sub:SetPoint("RIGHT", mop, "LEFT", -SPACE.s8, 0)
     bar = Widget.Bar:New(frame.header, PANE)
     bar:SetPoint("TOPLEFT", PAD, -(TABS + SPACE.s8 + Widget.CONTROL_HEIGHT + SPACE.s8))
 
@@ -4574,10 +4635,10 @@ end
 
 -- Puts the window back where it is until you drag it (/quest place).
 function QCG:PlaceGuide()
-    self.db.guidePlace, self.db.guideCorner = nil, nil
+    self.db.guideAt = nil
     if frame then
         self:HoldGuide()
-        self.db.guidePlace = nil
+        self.db.guideAt = nil
         seat()
         placeButtons()
     end

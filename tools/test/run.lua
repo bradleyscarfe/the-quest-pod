@@ -48,8 +48,9 @@ function Obj:GetTop() return 600 end
 function Obj:GetRight() return self:GetLeft() + self:GetWidth() end
 function Obj:GetBottom() return 600 - (self.h or 0) end
 function Obj:GetFrameLevel() return 1 end
+function Obj:GetEffectiveScale() return 1 end
 function Obj:GetStringWidth() return #self:GetText() * 6 end
-Obj.GetUnboundedStringWidth = Obj.GetStringWidth
+Obj.GetUnboundedStringWidth, Obj.GetWrappedWidth = Obj.GetStringWidth, Obj.GetStringWidth
 -- Secure buttons, and what can't be done to them in a fight.
 local function locked(self) if self.secure and InCombatLockdown() then error("a secure button changed in a fight", 3) end end
 function Obj:SetAttribute(k, v) locked(self); self.attributes = self.attributes or {}; self.attributes[k] = v end
@@ -1088,7 +1089,7 @@ do
     assert(hud.shown and compass.shown and not radar.shown and under.label.text:GetText():find("^%d+ yd$") and #rows == 0)
     here = { spotNow.map, spotNow.x, spotNow.y }
     assert(look() == "radar" and radar.shown and not compass.shown, "no radar inside the area")
-    assert(#rows == 1 and rows[1].label.text:GetText() == QCG:NpcName(mob) .. ", within 60 yd" and rows[1].portrait.shown and PORTRAITS == 1, "the mob beside you isn't listed")
+    assert(#rows == 1 and rows[1].label.text:GetText() == QCG:NpcName(mob) .. ", 60 yd" and rows[1].portrait.shown and PORTRAITS == 1, "the mob beside you isn't listed")
     UNITS.nameplate2 = { guid = "Creature-0-1-2-3-" .. mob .. "-0000BBBB" }
     UNITS.nameplate3 = { guid = "Creature-0-1-2-3-999999-0000CCCC" }
     UNITS.softinteract = { guid = "GameObject-0-1-2-3-55-0000DDDD" }
@@ -1155,7 +1156,7 @@ do
     end
     assert(near(33, 8, 50, false) == "2134" or near(33, 8, 50, false) == "2143", "not nearest first")
     assert(near(4, 8, 50, 22) == "1243", "not in the new order")
-    for i, yards in ipairs({ 5, 10, 25 }) do assert(rows[i].label.text:GetText() == rows[i].name .. ", within " .. yards .. " yd", "not how near it is: " .. rows[i].label.text:GetText()) end
+    for i, yards in ipairs({ 5, 10, 25 }) do assert(rows[i].label.text:GetText() == rows[i].name .. ", " .. yards .. " yd", "not how near it is: " .. rows[i].label.text:GetText()) end
     for i, b in ipairs(clickable()) do assert(b.row == rows[i] and b.attributes.macrotext1:find(b.name, 1, true) and b.name == rows[i].name, "a button targets another mob than its row") end
     clickable()[1].IsMouseOver = function() return true end
     assert(near(33, 8, 50, 22) == "1243", "moved under the mouse")
@@ -1200,9 +1201,7 @@ do
     UNITS.nameplate1.dead = true; look(1); fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
     assert(#rows == 0 and scanner.shown)
     press({})
-    assert(radar.hint.shown and radar.hint.text:GetText() == "None near", "a scan that finds nobody doesn't say so")
-    look(4)
-    assert(not radar.hint.shown)
+    assert(not radar.hint.shown, "words for a scan that finds nobody")
     local all, there = {}, {}
     for i, id in ipairs(mobs) do all[QCG:NpcName(id)] = true end
     for i = 2, 3 do there[QCG:NpcName(mobs[i])] = { guid = "Creature-0-1-2-3-" .. mobs[i] .. "-0000AB" .. i, dead = i == 3 } end
@@ -1639,6 +1638,7 @@ do
     TheQuestPodGuide:Show()
     local areas, places, icons, seen = 0, 0, {}, nil
     local several, aside = 0, 0
+    local next = { 0, 0, 0 } -- what comes next: at the minimap's edge, in its place, and with an area
     local inShape = { 0, 0, 0 } -- spots tried, inside, and where the radar and the map differ
     for _, key in ipairs({ "m1413", "m1434", "m1444", "m1446" }) do
         LOG, READY, FLAGGED = {}, {}, {}
@@ -1677,6 +1677,25 @@ do
                 local on = 0
                 for _, f in ipairs(minis) do if f.shown then on = on + 1 end end
                 assert(on > 0, "at the one place, but no icon on the minimap")
+                -- What comes next is at another place, and its icon in the minimap: there, or at the edge on that side.
+                local after, f = area.next, minis.next
+                if after then
+                    local s = after.sections[1]
+                    assert(#after.sections == 1 and s.after and s.at and f and f.shown == (after.cont == area.cont), "no icon for what comes next")
+                    f.SetPoint = function(self, _, _, _, x, y) self.px, self.py = x, y end
+                    here = { map, m.x + 0.01, m.y }
+                    update(nil, 0.1)
+                    local _, n, w = QCG:PlayerWorldPos()
+                    local east, up = w - s.at.west, s.at.north - n
+                    local far, out = math.sqrt(east * east + up * up), f.shown and math.sqrt(f.px * f.px + f.py * f.py) or 0
+                    assert(out <= Minimap:GetWidth() / 2 - 14, "what comes next is over the minimap's edge")
+                    if f.shown and far > 1 then
+                        assert(math.abs(f.px / out - east / far) < 0.01 and math.abs(f.py / out - up / far) < 0.01, "what comes next is on another side")
+                        local at = out > Minimap:GetWidth() / 2 - 16 and 1 or 2
+                        next[at] = next[at] + 1
+                    end
+                    if s.lines then next[3] = next[3] + 1 end
+                end
             end
             assert(not id or #step + #marks > 0)
             if id and id ~= seen and #step == 0 then seen = id end
@@ -1684,7 +1703,7 @@ do
                 seen, areas = id, areas + 1
                 drawn = pin.parts or {}
                 pin.parts = drawn
-                pin:OnAcquired(area)
+                pin:OnAcquired({ area })
                 for _, s in ipairs(area.sections) do
                     local beside = false -- another icon it had to give way to
                     for _, o in ipairs(area.sections) do
@@ -1706,7 +1725,7 @@ do
                 for _, name in ipairs({ "UseFrameLevelType", "SetSize", "SetPosition" }) do only[name] = function() end end
                 only.GetMap = pin.GetMap
                 drawn = {}; only.parts = drawn
-                only:OnAcquired(setmetatable({ sections = own }, { __index = area }))
+                only:OnAcquired({ setmetatable({ sections = own }, { __index = area }) })
                 for i = 1, #marks == 0 and 80 or 0 do
                     local x, y = 1 + (i * 37 + i * i * 13) % 98, 1 + (i * 61 + i * i * 7) % 98
                     if i % 2 == 0 then local sp = step[1 + i % #step]; x, y = sp.x + (i % 9 - 4) * 0.7, sp.y + (i % 7 - 3) * 0.7 end
@@ -1749,13 +1768,15 @@ do
     QCG.db.areas = true
     assert(several > 0, "no step with several areas")
     assert(aside > 0, "nothing on the way")
+    io.write("what comes next: ", next[1], " at the minimap's edge, ", next[2], " on it, ", next[3], " with an area\n")
+    assert(next[1] > 0 and next[2] + next[3] > 0, "nothing comes next")
     io.write("steps with several areas: ", several, ", on the way beside a step: ", aside, "\n")
     io.write("areas to search: ", areas, ", places in them: ", places, ", icons:")
     for name, n in pairs(icons) do io.write(" ", name, " ", n) end
     io.write("\n")
     assert(icons.talk and (icons.kill or icons.loot or icons.use), "no icons of one kind")
     CreateFrame, Minimap, GetMinimapShape = create, nil, nil
-    -- Only the step you're on is on the world map, each of its icons where the game itself has the quest.
+    -- Only the step you're on and the next one are on the world map, each of its icons where the game itself has the quest.
     do
         local provider, got, n = QCG.AreaProviderForTest, {}, { steps = 0, pinned = 0, moved = 0, far = 0, errands = 0 }
         local real, on = provider.owningMap, nil
@@ -1784,7 +1805,7 @@ do
                 on = m
                 if id then
                     provider:RefreshAllData()
-                    assert(#got.TheQuestPodStepPinTemplate <= #sections, "more on the map than the step")
+                    assert(#got.TheQuestPodStepPinTemplate <= #sections + 1, "more on the map than the step and what comes next")
                     n.steps = n.steps + 1
                 end
                 for _, s in ipairs(sections or {}) do
@@ -2172,7 +2193,7 @@ do -- the guide setup: the kind of guide, its options, the dungeons, and where t
             assert(first and not first.spot.inside, "nothing to do on the way to the next dungeon, at level " .. at)
             local tabs, now = QCG:OpenGuides()
             assert(QCG:TabName(tabs[now]) == later.name, "the tab isn't called after the dungeon")
-            assert(QCG:LeavingLeg() or said(" to level " .. later.level .. " for " .. later.name), "the guide doesn't say what it levels you up for")
+            assert(QCG:LeavingLeg() or said(" to level " .. later.level), "the guide doesn't say what it levels you up for")
             -- The plan goes all the way: its own quests are in it, and in the dungeon itself nothing before the last level.
             local into = false
             for _, x in ipairs(QCG:GuideSteps()) do

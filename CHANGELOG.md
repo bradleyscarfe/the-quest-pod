@@ -16,6 +16,18 @@
 - Dark or light: under General in that menu, now for all of the addons at once. Light stays on if you had it on. There is also a switch for the animations.
 - Guide setup: it opens from the Guide page of the settings, instead of from a button beside the X.
 
+### Playtest changes (Dec 28, fourth patch)
+
+- Clean up: the mop now does it at once, without a window. The first click abandons every grey quest that no open guide needs and that isn't ready to turn in, and destroys the first old quest item. Each click after that destroys the next. The mop's tooltip lists what goes. While items are left the mop is red and the line beside it says how many. With nothing to clean up it is off.
+- Compass and guide: they now mirror each other. The middle of the compass is as far from the left side of the screen as the middle of the guide is from the right, and their tops are on one line, a third down the screen: the compass's dial, and the first thing that stays when the guide fades. A guide you had moved goes to this place once. You can move it again, and `/quest place` still puts it back.
+- Compass: everything is on one middle line, each name with its portrait by itself, and the dial never moves to the side. Words under it that are wider than the dial take two lines.
+- Compass: no more "Here" when you are there and "None near" when the radar finds nothing. The icon on the dial says enough, and who to talk to moves up.
+- Compass and maps: at a dungeon's entrance they show the icon of the dungeon guides.
+- Radar and compass: portraits are larger, with a new, smooth ring. A distance the game doesn't know exactly says "5 yd" instead of "within 5 yd".
+- Maps: the same markers on the world map and the minimap, a solid dark circle with a gold icon and no line around it. Areas to search are see-through light blue without an outline, fainter for what is on the way.
+- Maps: a grey icon shows where to go after the current step, with its area in faint blue. On the minimap it waits at the edge, on the side to go to, until you are near. When a flight or a boat comes next, it is where that leaves, and on the way there it is gone until you land. It belongs to the setting "Current step".
+- Dungeon guide, header: it no longer names the dungeon: "64 quests to level 14".
+
 ### Playtest changes (Dec 28, third patch)
 
 - Clean up: a button with a mop, first in the row under the guide's tabs, opens a window with the quests in your log that no open guide needs, and the old quest items in your bags. Grey quests and all of the items are ticked, the rest isn't. Nothing goes until you press the red button, which says what the next press does: the ticked quests are abandoned together, then each press destroys one item.

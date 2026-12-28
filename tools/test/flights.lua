@@ -137,5 +137,28 @@ for key in pairs(QCG:GetGroups()) do
         with = with + 1
     end
 end
+-- What comes next on the maps: where the ride to it leaves while the step before it is on, and nothing on the way there or
+-- in the air.
+do
+    KNOW(); QCG:StartGuide("complete", "m1423"); runTimers()
+    local stop, route, onTaxi = QCG:CurrentStop(), QCG.Route, UnitOnTaxi
+    go(stop.spot)
+    is(#QCG:TravelNow(), 0, "no trip at the step itself")
+    local key, _, sections = QCG:NextPlaces()
+    assert(key and sections[1].id ~= "trip", "nothing comes next")
+    local ride = { how = "Fly", from = EVERLOOK, to = FLAME }
+    QCG.Route = function() return { ride } end
+    local on, map, places = QCG:NextPlaces()
+    assert(on:find("^trip ")); is(map, EVERLOOK.map, "where the ride leaves"); is(#places, 1, "its places")
+    is(places[1].icon, "fly", "its icon"); is(places[1].at, EVERLOOK, "its place"); is(places[1].after, true, "it comes after")
+    ride.from = { name = "Here", cont = stop.spot.cont, north = stop.spot.north, west = stop.spot.west, map = stop.spot.map, x = stop.spot.x, y = stop.spot.y }
+    is(QCG:NextPlaces(), nil, "it leaves where you are")
+    QCG.Route = route
+    UnitOnTaxi = function() return true end; is(QCG:NextPlaces(), nil, "in the air"); UnitOnTaxi = onTaxi
+    local now = QCG.TravelNow
+    QCG.TravelNow = function() return { ride } end; is(QCG:NextPlaces(), nil, "on the way to the ride")
+    QCG.TravelNow = now; is(QCG:NextPlaces(), key, "landed")
+end
+
 io.write("flight paths: ", checks, " checks, ", with, " zones\n")
 ]==]))()

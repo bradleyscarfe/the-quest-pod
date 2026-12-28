@@ -71,11 +71,13 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
 - Five seconds after the mouse has left the guide it fades, but for the current step with what is on the way, and the items to
   use. It is back under the mouse. It starts two thirds across the screen; drag it anywhere, and `/quest place` puts it back.
 - While the guide is open the game's quest tracker is hidden and new quests aren't tracked. Close it and both are as they were.
-- The world map and the minimap show the current step, with what is on the way or to do while you're there, and
-  nothing of the steps after it: the area to search in see-through gold, with the guide's icon in a gold circle, or only the
-  circle where one person, mob or object is. The circle is where the game itself has the quest. What is on the way has a dark
-  circle (white in light) and a fainter area; the compass and the radar go by the step itself. A rare or a place to discover shows only when the
-  step has it, a rare with the way it patrols. Point at one for what to do there; click for a waypoint.
+- The world map and the minimap show the current step, with what is on the way or to do while you're there: the area to search
+  in see-through light blue, with the guide's icon in gold on a dark circle (white in light), or only the circle where one
+  person, mob or object is. The circle is where the game itself has the quest. What is on the way has a fainter area; the
+  compass and the radar go by the step itself. The first step after it that is at another place has a grey icon and a faint
+  area, so that you can finish on the right side. On the minimap that icon is at the edge, on the side to go to, until it fits
+  where it belongs. A rare or a place to discover shows only when the step has it, a rare with the way it patrols. Point at
+  one for what to do there; click for a waypoint.
   "Current step" in the settings (or `/quest area`) turns it off.
 - Uncovering the zone's map and checking for its rares are steps too, "Discover Skull Rock" and "Look for
   Morgaine the Sly", part of the route like the quests. A place is done when the game has it
@@ -130,9 +132,10 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   objectives at the same camp. A step goes once everything in it is done.
 - Clean up: quest items still in your bags that no quest needs any more are listed
   to destroy. Click one to destroy it, a stack for each click. Only true quest items, never gear or trade goods.
-  The mop at the top of the guide opens a window with those and with the quests in your log that no open guide needs. What
-  you tick is abandoned or destroyed when you press the red button: the quests together, the items one for each press.
-- A compass, a third across the screen, points to the current step, with its distance, and with the name and portrait of who
+  The mop at the top of the guide does more at once: a click abandons every grey quest in your log that no open guide needs
+  and that isn't ready to turn in, and destroys the first old item, also of a quest you abandoned. Each click after that
+  destroys the next. It is red while there is more, off when there is nothing, and its tooltip says what goes. It doesn't ask.
+- A compass, in line with the guide on the other side of the screen, points to the current step, with its distance, and with the name and portrait of who
   to talk to; its card turns with you, so straight ahead is up. Once you are at a step in one place it shows the icon of what to do
   there, until that is done. To an area it points to the nearest side of it, and inside the area the
   maps show it becomes a radar. What the step is after that comes near you is listed under it with its
@@ -188,7 +191,7 @@ See `docs/data-sources.md` for where the data comes from and
 The windows, their colours and fonts, and the options menu are those of [The Pod](https://github.com/bradleyscarfe/the-pod).
 `UI.lua` joins it, `Options.lua` has the pages of the options menu.
 
-The pictures in `Media` are drawn by scripts: the compass and the radar by `tools/media/make_dial.py`, the logo by
+The pictures in `Media` are drawn by scripts, but for the ring round a portrait: the compass and the radar by `tools/media/make_dial.py`, the logo by
 `make_logo.py`, the rares' dragon by `make_dragon.py`.
 
 ## Testing offline

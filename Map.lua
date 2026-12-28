@@ -1,8 +1,8 @@
 --[[ What we draw on the maps: where the guide's step is done, on the world map and the minimap (the area to
-search with an icon in it, or an icon where one person, mob or object is), and quest giver pins on the world
-map. There is one pin per giver spawn; its tooltip lists every quest that giver has for this character. The
-guide's icons are flat circles in our own colours (QCG.DrawBadge); quest givers aren't part of the guide and have
-the game's own icon. ]]--
+search with an icon in it, or an icon where one person, mob or object is), where to go after it, and quest giver
+pins on the world map. There is one pin per giver spawn; its tooltip lists every quest that giver has for this
+character. The guide's icons are dark circles with a gold icon, or a grey one for what comes next (QCG.DrawBadge);
+quest givers aren't part of the guide and have the game's own icon. ]]--
 local _, QCG = ...
 local F = QCG.QuestFields
 local Widget = QCG.UI and QCG.UI.Widget
@@ -196,11 +196,11 @@ local function outline(places, mapWidth)
 end
 
 -- The step you're on: { key, map, cont, sections, ... }, or nil. Its sections (QCG:StepPlaces) that are spread out
--- have `lines`, the outline of their area. `area` is it as the maps show it: nothing when that is turned off.
--- The radar goes by `step` either way.
+-- have `lines`, the outline of their area. `area` is it as the maps show it: nothing when that is turned off, and with
+-- `next`, where to go after it, in the same form. The radar goes by `step` either way.
 local area, step
--- How much of the map an area covers: gold with a dark line round it, and fainter without one for what is on the way.
-local AREA, ON_THE_WAY = 0.45, 0.25
+-- What an area to search is filled with, and one for something later: what is on the way, and what comes next.
+local AREA, LATER = { 124 / 255, 200 / 255, 1, 0.5 }, { 124 / 255, 200 / 255, 1, 0.25 }
 
 -- The outline of a section's area. Kept by its mobs: it takes a moment to work out.
 local outlines = {}
@@ -332,28 +332,40 @@ local function placeIcons(sections, on, taken)
     end
 end
 
--- Reads the step again. Whether what the maps show changed.
-local readStep
-local function readArea()
-    local shown = area
-    readStep()
-    area = QCG.db and QCG.db.areas and step or nil
-    return area ~= shown
+-- Some sections on a map, as the maps show them, beside the icons in `taken`. Nil where the game doesn't have that map.
+local function shapeOf(key, map, sections, taken)
+    local _, top, left = QCG:WorldPos(map, 0, 0)
+    local cont, bottom, right = QCG:WorldPos(map, 100, 100)
+    if not bottom then return end
+    local shape = { key = key, map = map, cont = cont, top = top, left = left, height = top - bottom, width = left - right,
+        sections = sections, taken = taken }
+    for _, s in ipairs(sections) do s.lines = s.spots and linesOf(s, map, shape.width) end
+    placeIcons(sections, shape, taken)
+    return shape
 end
-function readStep()
+
+local function readStep()
     local key, map, sections
     if QCG.db and QCG.StepPlaces then key, map, sections = QCG:StepPlaces() end
     if key == (step and step.key) then return end
-    step = nil
-    if key then
-        local _, top, left = QCG:WorldPos(map, 0, 0)
-        local cont, bottom, right = QCG:WorldPos(map, 100, 100)
-        if bottom then
-            step = { key = key, map = map, cont = cont, top = top, left = left, height = top - bottom, width = left - right, sections = sections }
-            for _, s in ipairs(sections) do s.lines = s.spots and linesOf(s, map, step.width) end
-            placeIcons(sections, step, {})
-        end
+    step = key and shapeOf(key, map, sections, {}) or nil
+end
+
+-- Reads the step again, and what comes after it. Whether what the maps show changed.
+local shownStep, shownNext
+local function readArea()
+    readStep()
+    local now = QCG.db and QCG.db.areas and step or nil
+    local key, map, sections
+    if now and QCG.NextPlaces then key, map, sections = QCG:NextPlaces() end
+    if now == shownStep and key == shownNext then return false end
+    shownStep, shownNext, area = now, key, nil
+    if now then
+        area = {}
+        for k, v in pairs(now) do area[k] = v end
+        area.next = key and shapeOf(key, map, sections, map == now.map and { unpack(now.taken) } or {}) or nil
     end
+    return true
 end
 
 -- Whether you are in the shape the maps have for the step you're on, or at one of its places without an area. Nil
@@ -390,26 +402,22 @@ function QCG:InShape(was)
     return inside or near, { cont = cont, north = bestN, west = bestW }
 end
 
--- A flat disc with the guide's icon in it and a thin line round it: gold for the step you're on.
+-- A flat dark disc with the guide's icon in it: gold, or grey for what comes `after` the step you're on.
 local BADGE = 28
-local function drawBadge(frame, icon, now)
+local function drawBadge(frame, icon, after)
     local COLORS = Widget.COLORS
     if not frame.disc then
-        frame.rim = frame:CreateTexture(nil, "BORDER")
-        frame.rim:SetAllPoints()
         frame.disc = frame:CreateTexture(nil, "ARTWORK")
-        frame.disc:SetPoint("TOPLEFT", Widget.LINE, -Widget.LINE)
-        frame.disc:SetPoint("BOTTOMRIGHT", -Widget.LINE, Widget.LINE)
-        for _, tex in ipairs({ frame.rim, frame.disc }) do tex:SetTexture(Widget.DISC) end
+        frame.disc:SetAllPoints()
+        frame.disc:SetTexture(Widget.DISC)
         frame.icon = frame:CreateTexture(nil, "OVERLAY")
         frame.icon:SetPoint("CENTER")
         frame.icon:SetSize(Widget.ICON_SIZE, Widget.ICON_SIZE)
     end
     frame:SetSize(BADGE, BADGE)
     QCG.SetGuideIcon(frame.icon, icon)
-    Widget.SetColor(frame.rim, now and COLORS.onPrimary or COLORS.outlineVariant)
-    Widget.SetColor(frame.disc, now and COLORS.primary or COLORS.surface)
-    Widget.SetColor(frame.icon, now and COLORS.onPrimary or COLORS.onSurface)
+    Widget.SetColor(frame.disc, COLORS.surface)
+    Widget.SetColor(frame.icon, after and COLORS.onSurfaceVariant or COLORS.primary)
 end
 QCG.DrawBadge = drawBadge
 
@@ -457,19 +465,13 @@ local function addLine(layer, color, point, x1, y1, x2, y2, thick)
 end
 
 -- Draws the area of a section. `place` turns a world position into x, y from `point` of the frame (y up). `span` gives
--- the first and last x that show at a height, or nil. The area you're on has a line round it, `thick`: `cut` gives the
--- part of a line that shows, or nil.
-local function drawShape(layer, section, point, rowHeight, place, span, thick, cut)
+-- the first and last x that show at a height, or nil.
+local function drawShape(layer, section, later, point, rowHeight, place, span)
     local rows, low, high = {}, nil, nil
-    local fill = Widget.WithAlpha(Widget.COLORS.primary, section.extra and ON_THE_WAY or AREA)
     for _, l in ipairs(section.lines) do
         local x1, y1 = place(l[1], l[2])
         local x2, y2 = place(l[3], l[4])
         local bottom, top = math.min(y1, y2), math.max(y1, y2)
-        if not section.extra then
-            local ax, ay, bx, by = cut(x1, y1, x2, y2)
-            if ax then addLine(layer, Widget.COLORS.onPrimary, point, ax, ay, bx, by, thick) end
-        end
         -- Each row's middle is inside between every other crossing.
         for r = math.ceil(bottom / rowHeight - 0.5), math.ceil(top / rowHeight - 0.5) - 1 do
             local t = ((r + 0.5) * rowHeight - y1) / (y2 - y1)
@@ -487,34 +489,10 @@ local function drawShape(layer, section, point, rowHeight, place, span, thick, c
             table.sort(row)
             for i = 1, #row - 1, 2 do
                 local x1, x2 = math.max(row[i], from), math.min(row[i + 1], to)
-                if x2 > x1 then addRow(layer, fill, point, x1, (r + 1) * rowHeight, x2 - x1, rowHeight) end
+                if x2 > x1 then addRow(layer, later and LATER or AREA, point, x1, (r + 1) * rowHeight, x2 - x1, rowHeight) end
             end
         end
     end
-end
-
--- The part of a line that is in a box, or nil.
-local function cutToBox(left, right, bottom, top, x1, y1, x2, y2)
-    local from, to = 0, 1
-    local dx, dy = x2 - x1, y2 - y1
-    for _, edge in ipairs({ { -dx, x1 - left }, { dx, right - x1 }, { -dy, y1 - bottom }, { dy, top - y1 } }) do
-        local p, q = edge[1], edge[2]
-        if p == 0 then
-            if q < 0 then return end
-        elseif p < 0 then from = math.max(from, q / p) else to = math.min(to, q / p) end
-    end
-    if from < to then return x1 + dx * from, y1 + dy * from, x1 + dx * to, y1 + dy * to end
-end
-
--- The part of a line that is in a circle round 0, 0, or nil.
-local function cutToCircle(radius, x1, y1, x2, y2)
-    local dx, dy = x2 - x1, y2 - y1
-    local a, b, c = dx * dx + dy * dy, x1 * dx + y1 * dy, x1 * x1 + y1 * y1 - radius * radius
-    local root = b * b - a * c
-    if a == 0 or root <= 0 then return end
-    root = math.sqrt(root)
-    local from, to = math.max(0, (-b - root) / a), math.min(1, (-b + root) / a)
-    if from < to then return x1 + dx * from, y1 + dy * from, x1 + dx * to, y1 + dy * to end
 end
 
 -- On the world map the areas are one pin as large as the map, under the other pins, with the way a rare patrols.
@@ -524,7 +502,7 @@ local AREA_TEMPLATE = "TheQuestPodAreaPinTemplate"
 
 function AreaPin:CheckMouseButtonPassthrough() end -- it takes no mouse
 
-function AreaPin:OnAcquired(shown) -- `shown`: the step, as `step` has it
+function AreaPin:OnAcquired(shapes) -- `shapes`: what is on this map, as `step` has it
     if not pcall(self.UseFrameLevelType, self, "PIN_FRAME_LEVEL_QUEST_BLOB") then
         self:UseFrameLevelType("PIN_FRAME_LEVEL_AREA_POI")
     end
@@ -535,25 +513,26 @@ function AreaPin:OnAcquired(shown) -- `shown`: the step, as `step` has it
     self:SetPosition(0.5, 0.5)
     self.layer = self.layer or newLayer(self)
     startLayer(self.layer)
-    local function place(north, west)
-        return (shown.left - west) / shown.width * width, (north - shown.top) / shown.height * height
-    end
     local function span(y) if y < 0 and y > -height then return 0, width end end
-    local function cut(...) return cutToBox(0, width, -height, 0, ...) end
-    local thick = height / 300
-    for _, s in ipairs(shown.sections) do
-        if s.lines then drawShape(self.layer, s, "TOPLEFT", height / 330, place, span, thick, cut) end
-        for _, path in ipairs(s.paths or {}) do
-            for i = 1, #path - 3, 2 do
-                addLine(self.layer, Widget.COLORS.onPrimary, "TOPLEFT", path[i] / 100 * width, -path[i + 1] / 100 * height,
-                    path[i + 2] / 100 * width, -path[i + 3] / 100 * height, thick)
+    for _, shape in ipairs(shapes) do
+        local function place(north, west)
+            return (shape.left - west) / shape.width * width, (north - shape.top) / shape.height * height
+        end
+        for _, s in ipairs(shape.sections) do
+            if s.lines then drawShape(self.layer, s, s.extra or s.after, "TOPLEFT", height / 330, place, span) end
+            for _, path in ipairs(s.paths or {}) do
+                for i = 1, #path - 3, 2 do
+                    addLine(self.layer, Widget.COLORS.onPrimary, "TOPLEFT", path[i] / 100 * width, -path[i + 1] / 100 * height,
+                        path[i + 2] / 100 * width, -path[i + 3] / 100 * height, height / 300)
+                end
             end
         end
     end
     endLayer(self.layer)
 end
 
--- Each section has an icon, over the quest givers: { id, icon, steps, at, spots, extra } from QCG:StepPlaces.
+-- Each section has an icon, over the quest givers: { id, icon, steps, at, spots, extra, after } from QCG:StepPlaces and
+-- QCG:NextPlaces. It is as large as on the minimap, at any zoom.
 TheQuestPodStepPinMixin = CreateFromMixins(MapCanvasPinMixin)
 local StepPin = TheQuestPodStepPinMixin
 local STEP_TEMPLATE = "TheQuestPodStepPinTemplate"
@@ -569,9 +548,9 @@ function StepPin:OnAcquired(section, map)
     if not pcall(self.UseFrameLevelType, self, "PIN_FRAME_LEVEL_VEHICLE_BELOW_GROUP_MEMBER") then
         self:UseFrameLevelType("PIN_FRAME_LEVEL_AREA_POI", 1)
     end
-    self:SetScalingLimits(1, 1.0, 1.2)
+    self:SetScalingLimits(1, 1, 1)
     self:SetPosition(section.shown.x / 100, section.shown.y / 100)
-    drawBadge(self, section.icon, not section.extra)
+    drawBadge(self, section.icon, section.after)
 end
 
 function StepPin:OnMouseEnter()
@@ -600,12 +579,20 @@ function AreaProvider:RefreshAllData()
     if not self:GetMap() then return end
     self:RemoveAllData()
     readArea()
-    if not (area and Widget and area.map == self:GetMap():GetMapID()) then return end
-    self:GetMap():AcquirePin(AREA_TEMPLATE, area)
-    for _, s in ipairs(area.sections) do
-        local at = s.shown
-        if at.x >= 0 and at.x <= 100 and at.y >= 0 and at.y <= 100 then
-            self:GetMap():AcquirePin(STEP_TEMPLATE, s, area.map)
+    local map, shapes = self:GetMap():GetMapID(), {}
+    local function add(shape) if shape and shape.map == map then shapes[#shapes + 1] = shape end end
+    if area and Widget then
+        add(area.next) -- under the step
+        add(area)
+    end
+    if #shapes == 0 then return end
+    self:GetMap():AcquirePin(AREA_TEMPLATE, shapes)
+    for _, shape in ipairs(shapes) do
+        for _, s in ipairs(shape.sections) do
+            local at = s.shown
+            if at.x >= 0 and at.x <= 100 and at.y >= 0 and at.y <= 100 then
+                self:GetMap():AcquirePin(STEP_TEMPLATE, s, map)
+            end
         end
     end
 end
@@ -613,14 +600,14 @@ if WorldMapFrame and WorldMapFrame.AddDataProvider then WorldMapFrame:AddDataPro
 QCG.AreaProviderForTest = AreaProvider -- for tools/test
 
 -- On the minimap it moves with you, cut to the minimap's own shape.
-local ROW, OUTLINE = 2, 2
+local ROW = 2
 local YARDS = { -- across the minimap at each zoom, for a client that doesn't say
     outdoor = { [0] = 466.7, 400, 333.3, 266.7, 200, 133.3 },
     indoor = { [0] = 300, 240, 180, 120, 80, 50 },
 }
 local mini -- its layer
 local was = {} -- what the picture was made for
-local minis = {} -- the icons' frames
+local minis = {} -- the icons' frames; `next`: that of what comes next, under the others
 local onMini -- the area on the minimap now; a new one comes when the old one has faded out
 local fading = false
 
@@ -642,10 +629,12 @@ local function drawMinimap()
     local area = onMini
     local cont, north, west
     if area and Minimap:IsVisible() then cont, north, west = QCG:PlayerWorldPos() end
-    if cont ~= (area and area.cont) or not cont then
+    local now = cont and area.cont == cont and area or nil
+    local after = cont and area.next and area.next.cont == cont and area.next.sections[1] or nil
+    if not (now or after) then
         if was.area then
             wipe(was); startLayer(mini); endLayer(mini)
-            for _, f in ipairs(minis) do f:Hide() end
+            for _, f in pairs(minis) do f:Hide() end
         end
         return
     end
@@ -675,35 +664,56 @@ local function drawMinimap()
         end
         if y < top and y > bottom then return -half, half end
     end
-    local function cut(...)
-        if round then return cutToCircle(half, ...) end
-        return cutToBox(-half, half, bottom, top, ...)
-    end
-    startLayer(mini)
-    for _, s in ipairs(area.sections) do
-        if s.lines then drawShape(mini, s, "CENTER", ROW, place, span, OUTLINE, cut) end
-    end
-    endLayer(mini)
-    for i = 1, math.max(#area.sections, #minis) do
-        local s, f = area.sections[i], minis[i]
-        local m = s and s.at
-        if m and not f then
+    -- As large as on the world map, however large the minimap is made.
+    local size = UIParent:GetEffectiveScale() / Minimap:GetEffectiveScale()
+    local function icon(i, s, x, y)
+        local f = minis[i]
+        if not s then
+            if f then f:Hide() end
+            return
+        end
+        if not f then
             f = CreateFrame("Frame", nil, mini.frame)
+            f:SetFrameLevel(mini.frame:GetFrameLevel() + (i == "next" and 1 or 2))
             f:EnableMouse(false)
             minis[i] = f
         end
-        local x, y, on
-        if m then
-            x, y = place(m.north, m.west)
+        f:SetScale(size)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", mini.frame, "CENTER", x / size, y / size)
+        drawBadge(f, s.icon, s.after)
+        f:Show()
+    end
+    startLayer(mini)
+    -- What comes next is in its place once its icon fits there, with its area. Until then the icon is at the minimap's edge,
+    -- on the side to go to.
+    local nextX, nextY
+    if after then
+        nextX, nextY = place(after.at.north, after.at.west)
+        local room, t = half - BADGE / 2 * size - 1, 1
+        if round then
+            t = room / math.max(room, math.sqrt(nextX * nextX + nextY * nextY))
+        else
+            local up, down = top - (half - room), bottom + (half - room)
+            t = math.min(room / math.max(room, math.abs(nextX)), nextY > up and up / nextY or nextY < down and down / nextY or 1)
+        end
+        nextX, nextY = nextX * t, nextY * t
+        if t == 1 and after.lines then drawShape(mini, after, true, "CENTER", ROW, place, span) end
+    end
+    icon("next", after, nextX, nextY)
+    for _, s in ipairs(now and now.sections or {}) do
+        if s.lines then drawShape(mini, s, s.extra, "CENTER", ROW, place, span) end
+    end
+    endLayer(mini)
+    for i = 1, math.max(now and #now.sections or 0, #minis) do
+        local s = now and now.sections[i]
+        local x, y
+        if s then
+            x, y = place(s.at.north, s.at.west)
             local from, to = span(y)
-            on = from and x > from and x < to
+            if not (from and x > from and x < to) then s = nil end
         end
-        f:SetShown(on or false)
-        if on then
-            f:ClearAllPoints()
-            f:SetPoint("CENTER", mini.frame, "CENTER", x, y)
-            drawBadge(f, s.icon, not s.extra)
-        end
+        icon(i, s, x, y)
     end
 end
 
