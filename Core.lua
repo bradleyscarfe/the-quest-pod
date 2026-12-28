@@ -185,9 +185,18 @@ local function hasFailed(qid)
     return L and L.IsFailed and L.IsOnQuest and L.IsOnQuest(qid) and L.IsFailed(qid) and true or false
 end
 
+-- The quests each character gave up, as far as it was seen: what they leave in the bags is old then (CleanUp.lua).
+local function givenUp()
+    local who = UnitGUID and UnitGUID("player") or "?"
+    QCG.db.givenUp = QCG.db.givenUp or {}
+    QCG.db.givenUp[who] = QCG.db.givenUp[who] or {}
+    return QCG.db.givenUp[who]
+end
+function QCG:IsGivenUp(qid) return givenUp()[qid] == true end
+
 local function readLog()
     local before = {}
-    for qid in pairs(inLog) do before[qid] = true end
+    for _, list in ipairs({ inLog, failed }) do for qid in pairs(list) do before[qid] = true end end
     wipe(inLog); wipe(failed); wipe(logNames); wipe(logComplete)
     -- The log's lines leave out quests under a collapsed zone header, so ask about each quest too.
     local isOn = C_QuestLog and C_QuestLog.IsOnQuest
@@ -231,6 +240,24 @@ local function readLog()
             if not inLog[qid] and flagged(qid) then completed[qid] = true end
         end
     end
+    local old = givenUp()
+    for qid in pairs(before) do old[qid] = not (inLog[qid] or failed[qid] or completed[qid]) or nil end
+    for qid in pairs(old) do if inLog[qid] or failed[qid] or completed[qid] then old[qid] = nil end end
+end
+
+-- The quests in the log, failed ones too, but not those the game keeps to itself.
+function QCG:LogQuests()
+    local hidden, out = {}, {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+            local info = C_QuestLog.GetInfo(i)
+            if info and info.isHidden and info.questID then hidden[info.questID] = true end
+        end
+    end
+    for _, list in ipairs({ inLog, failed }) do
+        for qid in pairs(list) do if not hidden[qid] then out[#out + 1] = qid end end
+    end
+    return out
 end
 
 -- Whether the game's answer for a quest differs from what we last read: something was missed.
@@ -368,12 +395,12 @@ local function greenRange(level)
     if level <= 5 then return level end
     return (level <= 39 and 5 + floor(level / 10) or level <= 59 and 1 + floor(level / 5) or 9) - 1
 end
--- Whether the guide leaves a quest out as too low for you. One you have stays.
-function QCG:OutLevelled(qid)
-    if not self:Option("skipLow") then return false end
+function QCG:IsGrey(qid)
     local level, own = self:Get(qid, "level") or 0, UnitLevel("player") or 1
-    return level > 0 and level < own - greenRange(own) and self:Status(qid) ~= "active"
+    return level > 0 and level < own - greenRange(own)
 end
+-- Whether the guide leaves a quest out as too low for you. One you have stays.
+function QCG:OutLevelled(qid) return self:Option("skipLow") and self:IsGrey(qid) and self:Status(qid) ~= "active" end
 function QCG:InCategory(qid, cat)
     if cat.flag then return band(self:Flags(qid), cat.flag) ~= 0 end
     local kind = self:GroupKind(qid)

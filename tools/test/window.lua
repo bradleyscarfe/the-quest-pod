@@ -111,6 +111,48 @@ for _, f in ipairs(game.made) do if f._.kind == "FontString" and f._.words == na
 end end
 assert(shown, name .. " isn't under the compass")
 assert(select(2, edges(shown)) < 1440 - 480 - 90 and select(3, edges(shown)) < 3440 / 3, "not under the compass")
+local _, _, _, dial, radar, under, here = QCG.CompassForTest()
+local function middle(o) local left, _, right = edges(o); return (left + right) / 2 end
+local function lined(when) -- the distance under the middle, who it is with the portrait first, and the widest at the right
+    local face, label, who = dial.needle, under.label, under.person
+    near(middle(label), middle(face), "the distance under the middle " .. when)
+    local right = math.max((select(3, edges(face))), (select(3, edges(label))), who:IsVisible() and (select(3, edges(who.label))) or 0)
+    near(right, 3440 / 3, "the right side of it all " .. when)
+    if who:IsVisible() and who.ring:IsVisible() then near(select(3, edges(who.ring)) + 12, (edges(who.label)), "the portrait left of the name " .. when) end
+end
+lined("on the way")
+assert(under.label.text:GetText():find("^%d+ yd$") and dial:IsVisible() and not here:IsVisible())
+
+-- At the one place of the step the icon of what to do is on it, with who to talk to still under it, until the step is done.
+local spot = giver.spot
+HERE = { spot.map, spot.x, spot.y }
+game.tick(2)
+is(QCG.CompassForTest(), "here", "the compass when you are there")
+is(under.label.text:GetText(), "Here", "in place of the distance")
+is(here:IsVisible() and not dial:IsVisible(), true, "what to do in place of the hand")
+is(here.name, giver.kind, "what to do")
+is(under.person:IsVisible(), true, "who to talk to beside them")
+lined("when you are there")
+game.over = guide
+game.tick(1) -- a step to the side doesn't take it away
+HERE = { spot.map, spot.x + 0.25, spot.y }
+game.tick(1)
+is(QCG.CompassForTest(), "here", "a step to the side")
+game.over = nil
+HERE = { 1420, 32.5, 68 }
+game.tick(3)
+is(QCG.CompassForTest(), "compass", "the compass when you leave again")
+lined("when you left again")
+
+-- Words wider than the dial move it to the left, so that they end at the right.
+local heading = QCG.Heading
+QCG.Heading = function() return "compass", nil, nil, "On another continent" end
+game.tick(1)
+lined("with wide words")
+assert(select(3, edges(dial.needle)) < 3440 / 3 - 10, "the dial didn't make room for the words")
+QCG.Heading = heading
+game.tick(1)
+lined("with the distance again")
 
 -- Five seconds after the pointer left it, only the current step and what is on the way stay, with their headings.
 local current, others = rowsOf(true), rowsOf(false)
@@ -219,5 +261,179 @@ SlashCmdList.THEQUESTPOD("place")
 near((edges(guide)), 3440 * 2 / 3, "the window put back")
 near(select(2, edges(guide)) - 149, listTop, "the list put back")
 is(QCG.db.guidePlace, nil, "the place it was at")
+
+-- What to buy is under the step you're on and fades with the later ones. While buying it is the step, it is over that and stays.
+do
+    local prepItems, currentStop = QCG.PrepItems, QCG.CurrentStop
+    QCG.PrepItems = function() return { { prep = 2320, count = 2, quests = { "Something" } }, { prep = 2876, count = 1, quests = { "Something" } } } end
+    BAGS[2320], BAGS[2876] = nil, nil
+    local function order() -- c: the current step; b: what to buy; o: any other
+        QCG:RefreshGuide()
+        local out = ""
+        for _, entry in ipairs(QCG.guideRows) do
+            local is = entry.section.title == "Buy before you start" and "b" or entry.section.current and "c" or "o"
+            if out:sub(-1) ~= is then out = out .. is end
+        end
+        return out
+    end
+    local function buying(alpha, when)
+        game.over = nil
+        game.tick(7)
+        local n = 0
+        for _, f in ipairs(game.made) do
+            if f.entry and f.entry.line and f.entry.line.prep and f:IsVisible() then n = n + 1; is(alphaOf(f), alpha, "what to buy " .. when) end
+        end
+        is(n, 2, "lines to buy " .. when)
+        is(guide._.alpha, 0, "the window " .. when)
+        game.over = guide
+        game.tick(1)
+        is(guide._.alpha, 1, "the window " .. when .. ", under the pointer")
+    end
+    is(order():sub(1, 3), "cbo", "what to buy under the current step")
+    buying(0, "with something else to do")
+    local at = QCG:CurrentStop().spot
+    local shop = { errand = "auction", kind = "do", qid = "auction", spot = at,
+        target = { label = "Buy at the auction house", name = "the auction house", verb = "buy", count = 1, spots = { at }, ents = {} } }
+    QCG:AuctionStep({})
+    QCG.CurrentStop = function() return { steps = { shop }, spot = at, after = {} } end
+    is(order():sub(1, 2), "bc", "what to buy over the step it is for")
+    buying(1, "while buying it")
+    near(select(2, edges(rowsOf(false, true)[1])), listTop, "the top of what to buy")
+    QCG.PrepItems, QCG.CurrentStop = prepItems, currentStop
+    QCG:RefreshGuide()
+end
+
+-- Cleaning up: what is listed, what is ticked to begin with, and that only a press of the red button takes anything, and only
+-- what is ticked: the quests at once, then an item for each press.
+do
+    local F = QCG.QuestFields
+    local own = {} -- quests of this guide, which needs them
+    for _, x in ipairs(QCG:GuideSteps()) do if type(x.qid) == "number" then own[x.qid] = true end end
+    LEVEL = 30
+    game.fire("PLAYER_LEVEL_UP", 30)
+    game.tick(1)
+    local needed, grey, other, inGuide, done, given = QCG:NeededQuests(), {}, nil, nil, nil, nil
+    for qid in pairs(needed) do if type(qid) == "number" and (not inGuide or qid < inGuide) and QCG:IsGrey(qid) then inGuide = qid end end
+    local ids = {}
+    for qid in pairs(QCG.Quests) do ids[#ids + 1] = qid end
+    table.sort(ids)
+    local function leaves(qid) -- the one item that is only for this quest
+        local list = QCG.Quests[qid][F.qitems] or {}
+        if #list ~= 1 or not QCG:IsQuestItem(list[1]) then return end
+        for _, id in ipairs(QCG.Quests[qid][F.st_item] or {}) do if id == list[1] then return end end
+        for _, q in ipairs(ids) do for _, id in ipairs(q ~= qid and QCG.Quests[q][F.qitems] or {}) do if id == list[1] then return end end end
+        return list[1]
+    end
+    for _, qid in ipairs(ids) do
+        local open = not needed[qid] and QCG:Status(qid) == "available" and not QCG:IsRepeatable(qid)
+        if open and QCG:IsGrey(qid) and #grey < 2 then grey[#grey + 1] = qid
+        elseif open and not QCG:IsGrey(qid) and not other then other = qid
+        elseif open and done and not given and leaves(qid) then given = qid
+        elseif open and not done and leaves(qid) then done = qid end
+    end
+    assert(inGuide and #grey == 2 and other and done and given)
+    READY[other] = nil
+    LOG = { grey[1], other, inGuide, grey[2], given }
+    game.fire("QUEST_LOG_UPDATE"); game.tick(1)
+    LOG = { grey[1], other, inGuide, grey[2] } -- one is given up
+    FLAGGED[done] = true
+    BAGS[leaves(done)], BAGS[leaves(given)] = 25, 1
+    game.fire("QUEST_TURNED_IN", done)
+    game.fire("QUEST_REMOVED", given); game.tick(1)
+    is(QCG:IsGivenUp(given), true, "a quest given up")
+    is(QCG:IsGivenUp(done), false, "a quest handed in isn't given up")
+    -- The game's log and bags, as far as this needs them.
+    local L, picked, marked, slots, cursor = C_QuestLog, nil, nil, { { itemID = leaves(done), n = 20 }, { itemID = leaves(done), n = 5 }, { itemID = leaves(given), n = 1 } }, nil
+    local calls, only = {}, false -- only: the game takes one for each press
+    function L.CanAbandonQuest() return true end
+    function L.GetSelectedQuest() return 0 end
+    function L.SetSelectedQuest(q) picked = q end
+    function L.SetAbandonQuest() marked = picked end
+    function L.GetAbandonQuest() return marked end
+    function L.AbandonQuest()
+        calls[#calls + 1] = marked
+        if only and #calls > 1 then return end
+        for i, q in ipairs(LOG) do if q == marked then table.remove(LOG, i) break end end
+    end
+    C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and #slots or 0 end, GetContainerItemInfo = function(_, i) return slots[i] or nil end,
+        PickupContainerItem = function(_, i) cursor = i end }
+    GetCursorInfo = function() if cursor then return "item", slots[cursor].itemID end end
+    DeleteCursorItem = function()
+        BAGS[slots[cursor].itemID] = BAGS[slots[cursor].itemID] - slots[cursor].n
+        slots[cursor], cursor = false, nil
+    end
+    QCG:ToggleCleanUp()
+    game.tick(0.5)
+    local window = TheQuestPodCleanUp
+    local function lines() -- as "name*note", ticked ones with a +, the one marked next with a >
+        local out = {}
+        for _, f in ipairs(game.made) do
+            local e = f.entry
+            if e and e.key and f:IsVisible() and f.check then out[#out + 1] = { f = f, e = e, y = (select(2, edges(f))) } end
+        end
+        table.sort(out, function(a, b) return a.y > b.y end)
+        local text = {}
+        for i, l in ipairs(out) do text[i] = (l.e.next and l.f.next:IsVisible() and l.f.selected and ">" or "") .. (l.e.ticked and "+" or "") .. l.f.name:GetText() .. "*" .. l.f.note:GetText() end
+        return table.concat(text, "|"), out
+    end
+    local go, stop = nil, nil
+    for _, f in ipairs(game.made) do
+        if f.kind == "filled" and f._.parent == window.actions then go = f elseif f.label and f._.parent == window.actions then stop = f end
+    end
+    local N, I = function(q) return QCG:Name(q) end, function(q) return QCG:ItemName(leaves(q)) end
+    local greys = { grey[1], grey[2] }
+    table.sort(greys, function(a, b) local la, lb = QCG:Get(a, "level"), QCG:Get(b, "level"); if la ~= lb then return la < lb end return a < b end)
+    local function greyNote(q) return "*Grey to you, level " .. QCG:Get(q, "level") end
+    local itemLines = { "+" .. I(done) .. "*Its quest is done", "+" .. I(given) .. "*Its quest was abandoned" }
+    if leaves(given) < leaves(done) then itemLines[1], itemLines[2] = itemLines[2], itemLines[1] end
+    local first = leaves(given) < leaves(done) and given or done
+    is(lines(), "+" .. N(greys[1]) .. greyNote(greys[1]) .. "|+" .. N(greys[2]) .. greyNote(greys[2]) .. "|" .. N(other) .. "*Not in an open guide|"
+        .. table.concat(itemLines, "|"), "what there is to clean up")
+    is(go.label:GetText() .. "/" .. stop.label:GetText() .. "/" .. window.actions.note:GetText(), "Abandon 2 quests/Cancel/Then 2 items", "the buttons")
+    is(#calls, 0, "nothing goes by itself")
+    -- Ticks.
+    local function click(name)
+        for _, l in ipairs(select(2, lines())) do if l.f.name:GetText() == name then l.f._.scripts.OnClick(l.f, "LeftButton") return end end
+        error("no line " .. name)
+    end
+    click(N(greys[2]))
+    is(go.label:GetText(), "Abandon 1 quest", "one ticked off")
+    is(#LOG, 4, "a tick takes nothing")
+    go._.scripts.OnClick(go)
+    is(table.concat(calls, ","), tostring(greys[1]), "only the ticked one is abandoned")
+    game.fire("QUEST_REMOVED", greys[1]); game.tick(2)
+    is(#LOG, 3, "the quests left")
+    is(go.label:GetText() .. "/" .. stop.label:GetText() .. "/" .. window.actions.note:GetText(), "Destroy item/Close/2 items left", "the buttons after the quests")
+    is((lines():find(">+" .. I(first), 1, true)) ~= nil, true, "the next item is marked")
+    -- 25 of one item are two stacks: a press for each.
+    local presses = 0
+    while BAGS[leaves(done)] > 0 or BAGS[leaves(given)] > 0 do
+        presses = presses + 1
+        assert(presses < 9)
+        go._.scripts.OnClick(go)
+        game.fire("BAG_UPDATE_DELAYED"); game.tick(0.5)
+    end
+    is(presses, 3, "presses for the items")
+    is(go:IsEnabled(), false, "the red button with nothing ticked")
+    is(go.label:GetText() .. "/" .. window.actions.note:GetText(), "Abandon quests/", "and what it says")
+    -- The game takes only the first of several: one for each press from then on.
+    calls, only = {}, true
+    click(N(greys[2])); click(N(other))
+    is(go.label:GetText(), "Abandon 2 quests", "two ticked")
+    go._.scripts.OnClick(go)
+    game.fire("QUEST_REMOVED", greys[2]); game.tick(2)
+    is(#calls .. "/" .. #LOG, "2/2", "the game took one of two")
+    is(go.label:GetText(), "Abandon quest", "one for each press")
+    is(lines(), ">+" .. N(other) .. "*Not in an open guide", "the next quest is marked")
+    calls = {}
+    go._.scripts.OnClick(go)
+    game.fire("QUEST_REMOVED", other); game.tick(2)
+    is(table.concat(LOG, ","), tostring(inGuide), "what the guide needs stays")
+    is(lines(), "", "nothing left to list")
+    is(window.actions:IsVisible(), false, "the buttons with nothing to clean up")
+    QCG:ToggleCleanUp()
+    game.tick(0.5)
+    is(window:IsVisible(), false, "closed again")
+end
 
 io.write("windows: ", checks, " checks\n")

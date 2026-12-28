@@ -1,9 +1,12 @@
 """Draws the compass and the radar as 32-bit TGA files in Media/, white and tinted in game: a picture for each colour, over
-a plain disc. 256 across, for 120 in the game.
-Usage: python3 tools/media/make_dial.py <repo-dir>   (needs Pillow and rsvg-convert, and fonttools for the letters)"""
+a plain disc. 256 across, for 120 in the game. And what there is to do where you are, which the compass has on it there:
+Actions.tga, cells of 128 for icons of 64, from the same drawings as The Pod's icons.
+Usage: python3 tools/media/make_dial.py <repo-dir>   (needs Pillow and rsvg-convert, and fonttools with brotli)"""
+import ast
 import io
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -11,9 +14,11 @@ import sys
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
 from PIL import Image
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "."
+POD = os.getenv("THE_POD") or os.path.join(ROOT, "..", "the-pod")
 SIZE, UP = 256, 4  # drawn larger, then brought down to size
 
 
@@ -27,14 +32,20 @@ def line(points):
     return "M" + "L".join("%.2f %.2f" % p for p in points)
 
 
-def write(name, body):
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120">%s</svg>' % body
-    big = str(SIZE * UP)
+def draw(svg, size):
+    big = str(size * UP)
     png = subprocess.run(["rsvg-convert", "-w", big, "-h", big], input=svg.encode(), stdout=subprocess.PIPE, check=True).stdout
-    solid = Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A").resize((SIZE, SIZE), Image.BOX)
-    solid, white = solid.transpose(Image.FLIP_TOP_BOTTOM), Image.new("L", (SIZE, SIZE), 255)  # TGA rows go bottom-up
+    return Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A").resize((size, size), Image.BOX)
+
+
+def save(name, solid):
+    solid, white = solid.transpose(Image.FLIP_TOP_BOTTOM), Image.new("L", solid.size, 255)  # TGA rows go bottom-up
     with open(os.path.join(ROOT, "Media", name + ".tga"), "wb") as f:
-        f.write(struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, SIZE, SIZE, 32, 8) + Image.merge("RGBA", (white, white, white, solid)).tobytes())
+        f.write(struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, *solid.size, 32, 8) + Image.merge("RGBA", (white, white, white, solid)).tobytes())
+
+
+def write(name, body):
+    save(name, draw('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120">%s</svg>' % body, SIZE))
 
 
 # Round both of them. It never turns.
@@ -44,7 +55,7 @@ write("CompassRing", '<circle r="57.9" fill="none" stroke="#fff" stroke-width="3
 marks = [line([at(d, 54), at(d, 48 if d % 45 == 0 else 51)]) for d in range(0, 360, 15) if d % 90]
 write("CompassMarks", '<path d="%s" stroke="#fff" stroke-width="1"/>' % "".join(marks))
 
-font = TTFont(os.path.join(os.getenv("THE_POD") or os.path.join(ROOT, "..", "the-pod"), "Media", "Fonts", "Roboto-Medium.ttf"))
+font = TTFont(os.path.join(POD, "Media", "Fonts", "Roboto-Medium.ttf"))
 glyphs, scale = font.getGlyphSet(), 12 / font["head"].unitsPerEm
 letters = ""
 for d, letter in ((0, "N"), (90, "E"), (180, "S"), (270, "W")):
@@ -65,4 +76,24 @@ write("CompassHand", '<path d="M0 -34L-5.93 -1L5.93 -1Z"/><circle r="4"/>')
 write("RadarRings", '<g fill="none" stroke="#fff"><circle r="14"/><circle r="28"/><circle r="42"/><path d="M0 -56V56M-56 0H56"/></g>')
 x, y = at(-50, 56)
 write("RadarSweep", '<path d="M0 0L%.2f %.2fA56 56 0 0 1 0 -56Z"/>' % (x, y))
-print("wrote the compass and the radar")
+
+# What to do there: the names are in Compass.lua, and where each drawing comes from in The Pod's make_look.py.
+CELL, ACROSS = 128, 4
+names = re.search(r"local ACTIONS = \[\[(.*?)\]\]", open(os.path.join(ROOT, "Compass.lua"), encoding="utf-8").read(), re.S).group(1).split()
+drawings = os.path.join(POD, "tools", "media")
+sources = ast.literal_eval(re.search(r"^SOURCES = (\{.*?^\})", open(os.path.join(drawings, "make_look.py"), encoding="utf-8").read(), re.S | re.M).group(1))
+symbols = instancer.instantiateVariableFont(TTFont(os.path.join(drawings, "icons", "MaterialSymbolsSharp-icons.woff2")),
+    {"FILL": 0, "GRAD": -25, "opsz": 48, "wght": 400})
+sheet = Image.new("L", (ACROSS * CELL, 512), 0)
+assert -(-len(names) // ACROSS) * CELL <= sheet.size[1]
+for i, name in enumerate(names):
+    source = sources[name]
+    if isinstance(source, str):
+        svg = open(os.path.join(drawings, "icons", source + ".svg"), encoding="utf-8").read()
+    else:
+        pen = SVGPathPen(symbols.getGlyphSet())
+        symbols.getGlyphSet()[symbols.getBestCmap()[source]].draw(pen)
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path transform="scale(1 -1)" d="%s"/></svg>' % pen.getCommands()
+    sheet.paste(draw(svg, CELL), (i % ACROSS * CELL, i // ACROSS * CELL))
+save("Actions", sheet)
+print("wrote the compass, the radar and", len(names), "things to do")

@@ -5,7 +5,7 @@ local _, QCG = ...
 if not QCG.UI then return end -- new files: missing until the game is restarted (Core.lua says so)
 
 local Widget = QCG.UI.Widget
-local ARRIVED_YARDS = 10
+local ARRIVED_YARDS, LEFT_YARDS = 10, 15 -- this near a place you are there, until you are further off than this again
 local atan2, sqrt, pi = math.atan2, math.sqrt, math.pi
 
 local target -- { map, x, y (percent), title, sub }
@@ -130,22 +130,24 @@ end
 ---------------------------------------------------------------------- the way there
 local inArea = false -- inside the area of the guide's step
 local edge -- the nearest place of that area, to walk to while you're outside
+local arrived = false -- at the one place the guide's step is done
 
 -- Whether you are where the guide's step is done: inside the area the maps show for it, to the yard (Map.lua).
--- A step in one place has no area, and then it is near that place (Guide.lua).
+-- Mobs in one place have no area, and then it is near that place (Guide.lua). Anything else in one place is only there.
 function QCG:LookForArea()
     local is = false
     edge = nil
     if target and target.source == "guide" and target.area then
         is, edge = self:InShape(inArea)
-        if is == nil then is = self:InStepArea(target.area, inArea) end
+        if is == nil then is = not target.icon and self:InStepArea(target.area, inArea) end
     end
     inArea = is
 end
 
 -- What the compass (Compass.lua) shows now: "compass" with the yards to go, the way there from north
--- (anticlockwise; nil when the game can't say; to its nearest side when the step is done in an area) and words instead of the yards; or "radar" where you search
--- for what the step wants; or nothing, once you are there or where the game gives no position.
+-- (anticlockwise; nil when the game can't say; to its nearest side when the step is done in an area) and words instead of the
+-- yards; "radar" where you search for what the step wants; "here" once you are at the one place it is done, with those words
+-- and the icon of what to do; or nothing, where the game gives no position.
 local looked = 0
 function QCG:Heading()
     if not (target and self.db.arrow) then return end
@@ -160,11 +162,11 @@ function QCG:Heading()
     if edge then tc, tn, tw = edge.cont, edge.north, edge.west end -- to the area, not to one place in it
     local yards = self:Yards(pc, pn, pw, tc, tn, tw)
     if not yards then return "compass", nil, nil, tc and "On another continent" or "Not known where" end
-    if yards <= ARRIVED_YARDS and not edge then
-        if target.source ~= "guide" then -- your own waypoint has done its work
-            self:ClearTarget()
-            self:UpdateGuideTarget()
-        end
+    arrived = not edge and yards <= (arrived and LEFT_YARDS or ARRIVED_YARDS)
+    if arrived then
+        if target.source == "guide" then return target.icon and "here", nil, nil, "Here", target.icon end
+        self:ClearTarget() -- your own waypoint has done its work
+        self:UpdateGuideTarget()
         return
     end
     return "compass", yards, atan2(tw - pw, tn - pn)
@@ -176,6 +178,7 @@ end
 -- there (an objective of the guide), when it is spread over an area.
 function QCG:SetTarget(map, x, y, title, sub, source, area)
     if not (map and x and y) then return false end
+    arrived = arrived and target ~= nil and target.map == map and target.x == x and target.y == y
     target = { map = map, x = x, y = y, title = title or "", sub = sub or "", source = source, area = area }
     self:LookForArea()
     self:RefreshTargetPin()

@@ -269,6 +269,27 @@ function QCG:TooLowFor(key)
     local level = isDungeon(key) and entryLevel(idOf(key))
     return (level or 0) > (UnitLevel("player") or 1)
 end
+-- Whether you aren't up to what the guide has you do in a dungeon yet: its own waits for all of its quests, another one
+-- that a chain goes through only for what it is for.
+local throughFor, through = nil, {}
+function QCG:TooLowInside(area)
+    if self.db.guideZone == "d" .. area then return self:TooLowFor(self.db.guideZone) end
+    if throughFor ~= self.changes then through, throughFor = {}, self.changes end
+    through[area] = through[area] or forLevel(area) or 0
+    return through[area] > (UnitLevel("player") or 1)
+end
+-- The level you can do a quest at, with all that comes before it: what each asks for, not much harder than you, and what
+-- another dungeon is for when it is done in there. `area`: the dungeon that is levelled up for.
+local function openAt(qid, area)
+    local most = 0
+    local function count(p)
+        local inst = QCG:Get(p, "inst")
+        most = math.max(most, QCG:Get(p, "req") or 0, (QCG:Get(p, "level") or 0) - QCG.PACE.above, inst and inst ~= area and forLevel(inst) or 0)
+    end
+    count(qid)
+    chainOf(qid, count, { [qid] = true })
+    return most
+end
 -- The experience from now until you are a level.
 local function xpTo(level)
     local own = UnitLevel("player") or 1
@@ -517,10 +538,12 @@ RULES.level.strays = startsFar
 
 -- The hardest quests outside a dungeon that its guide takes in.
 local function hardest(area) return math.max((entryLevel(area) or 1) - 1, UnitLevel("player") or 1) + QCG.PACE.above end
--- The level you need for a step on the way to a dungeon, and the level you need to be to take a quest.
-local function levelFor(x)
-    if x.errand or x.kind == "turnin" then return 0 end
-    return x.kind == "accept" and QCG:Get(x.qid, "req") or x.kind == "do" and (QCG:Get(x.qid, "level") or 0) - QCG.PACE.above or 0
+-- The level you need for a step on the way to a dungeon, and the level you need to be to take a quest. `inside`: the other
+-- dungeon it is done in.
+local function levelFor(x, inside)
+    local least = inside and forLevel(inside) or 0
+    if x.errand or x.kind == "turnin" then return least end
+    return math.max(least, x.kind == "accept" and QCG:Get(x.qid, "req") or x.kind == "do" and (QCG:Get(x.qid, "level") or 0) - QCG.PACE.above or 0)
 end
 local effort -- further down
 -- The experience a step gives, as far as it is planned with.
@@ -543,7 +566,7 @@ RULES.dungeon = {
             return by[level]
         end
         return { gain = gainOf, last = to(entryLevel(idOf(key)) or 1),
-            needs = function(x) return to(levelFor(x)) end,
+            needs = function(x, inside) return to(levelFor(x, inside)) end,
             core = function(x) return not (x.errand or why.extra[x.qid]) end }
     end,
     -- It is one of its quests or in a chain that leads to one, or not too hard for one on the way.
@@ -993,7 +1016,7 @@ local function pickFill(area, was, breathe)
     local function need(qid) return math.max(own, QCG:Get(qid, "req") or 0, (QCG:Get(qid, "level") or 0) - P.above) end
 
     -- What there is anyway: its experience by level, where that takes you, and when that begins.
-    local has, core, have, opens, steps, later = {}, {}, {}, top, {}, {}
+    local has, core, have, opens, steps, later, at = {}, {}, {}, top, {}, {}, {}
     for l = own, top - 1 do have[l] = 0 end
     local function count(level, xp) for l = level, top - 1 do have[l] = have[l] + xp end end
     for _, x in ipairs(QCG:BuildGuide(key, nil, nil, { list = true, fill = {}, breathe = breathe })) do
@@ -1003,10 +1026,10 @@ local function pickFill(area, was, breathe)
             if later[qid] == nil then later[qid] = behind(qid, area) end
             if not later[qid] then steps[#steps + 1] = x end
             if not has[qid] then
-                has[qid] = true
+                has[qid], at[qid] = true, math.max(own, openAt(qid, area))
                 if not x.extra then
                     core[#core + 1] = qid
-                    opens = math.min(opens, ours and math.max(own, QCG:Get(qid, "req") or 0) or need(qid))
+                    opens = math.min(opens, ours and math.max(own, QCG:Get(qid, "req") or 0) or at[qid])
                 end
             end
         end
@@ -1018,7 +1041,7 @@ local function pickFill(area, was, breathe)
         return true
     end
     for _, x in ipairs(steps) do
-        local level = need(x.qid)
+        local level = at[x.qid]
         if not x.extra or level <= opens or thisSide(placesFor(x.qid, {})) then count(level, gainOf(x)) end
     end
 
@@ -1182,16 +1205,22 @@ function QCG:NextDungeon()
     end
 end
 
--- Whether the steps left give the experience it takes to get to a leg's dungeon.
+-- Whether the steps left give the experience it takes to get to a leg's dungeon, each level with what can be done by then.
 local function enough(key)
-    local xp, later = 0, {}
+    local area, own, top = idOf(key), UnitLevel("player") or 1, entryLevel(idOf(key)) or 1
+    local by, at = {}, {} -- [level] = the experience of what opens at it; [quest] = that level, too high for what the dungeon opens
     for _, x in ipairs(QCG:GuideSteps()) do
         if not x.errand then
-            if later[x.qid] == nil then later[x.qid] = behind(x.qid, idOf(key)) end
-            if not later[x.qid] then xp = xp + gainOf(x) end
+            at[x.qid] = at[x.qid] or behind(x.qid, area) and top or math.max(own, openAt(x.qid, area))
+            by[at[x.qid]] = (by[at[x.qid]] or 0) + gainOf(x)
         end
     end
-    return xp >= xpTo(entryLevel(idOf(key)) or 1)
+    local xp = 0
+    for level = own, top - 1 do
+        xp = xp + (by[level] or 0)
+        if xp < xpTo(level + 1) then return false end
+    end
+    return true
 end
 
 local reckoned -- the state the experience was last reckoned anew for because there wasn't enough

@@ -130,8 +130,11 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   objectives at the same camp. A step goes once everything in it is done.
 - Clean up: quest items still in your bags that no quest needs any more are listed
   to destroy. Click one to destroy it, a stack for each click. Only true quest items, never gear or trade goods.
+  The mop at the top of the guide opens a window with those and with the quests in your log that no open guide needs. What
+  you tick is abandoned or destroyed when you press the red button: the quests together, the items one for each press.
 - A compass, a third across the screen, points to the current step, with its distance, and with the name and portrait of who
-  to talk to; its card turns with you, so straight ahead is up. To an area it points to the nearest side of it, and inside the area the
+  to talk to; its card turns with you, so straight ahead is up. Once you are at a step in one place it shows the icon of what to do
+  there, until that is done. To an area it points to the nearest side of it, and inside the area the
   maps show it becomes a radar. What the step is after that comes near you is listed under it with its
   portrait and how near it is: anything with a nameplate, what you target or point at, things you can interact with, and
   rares the game marks on the minimap. It finds mobs by their nameplates, so it keeps enemy
