@@ -9,7 +9,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 OUT = os.path.join(sys.argv[1] if len(sys.argv) > 1 else ".", "Media")
 # Everything below is in the game's pixels, with the middle of the portrait at 0, 0 and y down. The picture is ACROSS
-# wide (DRAGON in Compass.lua) and the tan border's outside edge is at RING, half of PORTRAIT there.
+# wide and the tan border's outside edge is at RING. In Compass.lua all of it is a quarter larger (DRAGON, and half of PORTRAIT).
 ACROSS, RING = 56, 16
 SIZE, SS = 256, 8
 N = SIZE * SS  # drawn this large

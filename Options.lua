@@ -51,7 +51,7 @@ add("compass", "Compass", "explore", {
 add("maps", "Maps", "map", {
     switch("Quest givers", "Who has a quest for you.", db, "mapPins"),
     switch("Quests that aren't open yet", "Who has a quest that waits on another one.", db, "mapLocked"),
-    switch("Current step", "The guide's step, and the area to search.", db, "areas"),
+    switch("Current step", "The guide's step, the area to search, and where to go next.", db, "areas"),
 })
 
 function QCG:ToggleList() Pod.ToggleOptions("quests") end

@@ -146,8 +146,8 @@ end
 
 -- What the compass (Compass.lua) shows now: "compass" with the yards to go, the way there from north
 -- (anticlockwise; nil when the game can't say; to its nearest side when the step is done in an area) and words instead of the
--- yards; "radar" where you search for what the step wants; "here" once you are at the one place it is done, with those words
--- and the icon of what to do; or nothing, where the game gives no position.
+-- yards; "radar" where you search for what the step wants; "here" once you are at the one place it is done, with the icon of what
+-- to do; or nothing, where the game gives no position.
 local looked = 0
 function QCG:Heading()
     if not (target and self.db.arrow) then return end
@@ -164,7 +164,7 @@ function QCG:Heading()
     if not yards then return "compass", nil, nil, tc and "On another continent" or "Not known where" end
     arrived = not edge and yards <= (arrived and LEFT_YARDS or ARRIVED_YARDS)
     if arrived then
-        if target.source == "guide" then return target.icon and "here", nil, nil, "Here", target.icon end
+        if target.source == "guide" then return target.icon and "here", nil, nil, nil, target.icon end
         self:ClearTarget() -- your own waypoint has done its work
         self:UpdateGuideTarget()
         return
@@ -215,9 +215,9 @@ end
 function TargetPin:OnAcquired(t)
     self.target = t
     self:UseFrameLevelType("PIN_FRAME_LEVEL_AREA_POI", 1)
-    self:SetScalingLimits(1, 1.0, 1.2)
+    self:SetScalingLimits(1, 1, 1)
     self:SetPosition(t.x / 100, t.y / 100)
-    QCG.DrawBadge(self, "goto", true)
+    QCG.DrawBadge(self, "goto")
 end
 
 function TargetPin:OnMouseEnter()
