@@ -24,6 +24,7 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
        included. Other quests only where the guide goes anyway: done within 250 yards of there, given and handed in within 1,000.
        A dungeon waits until you are the level for its quests. Until then the guide does what comes before them, and then the
        zones that give the most XP per hour, as the levelling guide picks them.
+       A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
      - Levelling: quests only, picked for XP per hour, the way there counted in. It leaves out what isn't worth its
        time: far trips for one quest, long chains, mobs well above you. When another zone is clearly better it finishes
        what you have taken and moves on. It ends at the highest level.

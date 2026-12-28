@@ -153,6 +153,30 @@ function QCG:DoorFor(x)
     return sp
 end
 
+---------------------------------------------------------------------- the level of a dungeon
+-- The level a dungeon is for: when half its quests can be taken and are no more than a little harder than you.
+-- It comes up again for those that ask for more. Nil when it has none for you. Second: how hard they are.
+local ALLOWED = { other = true, unavailable = true, unknown = true, offseason = true, noskill = true, missed = true }
+local function forLevel(area)
+    local asks, levels = {}, {}
+    for _, qid in ipairs(questsOf(area)) do
+        if not ALLOWED[QCG:Status(qid)] and wanted(qid) or QCG:Status(qid) == "done" then
+            asks[#asks + 1] = QCG:Get(qid, "req") or 0
+            levels[#levels + 1] = QCG:Get(qid, "level") or 0
+        end
+    end
+    if #asks == 0 then return end
+    table.sort(asks)
+    table.sort(levels)
+    local ask, level = asks[math.ceil(#asks / 2)], levels[math.ceil(#levels / 2)]
+    return math.max(ask, level - 2), level
+end
+-- Whether you aren't up to a leg's dungeon yet: until then it only has what comes before its quests.
+function QCG:TooLowFor(key)
+    local level = isDungeon(key) and forLevel(idOf(key))
+    return level ~= nil and level ~= false and level > (UnitLevel("player") or 1)
+end
+
 ---------------------------------------------------------------------- what leads to a dungeon's quests
 -- Told each quest that comes before one and isn't done: of several that will do, the one BuildGuide takes.
 local function chainOf(qid, add, seen)
@@ -172,13 +196,6 @@ local function chainOf(qid, add, seen)
     follow(pick)
     follow(q[F.parent])
     follow(q[F.after])
-end
-
--- The level a quest can be taken at, with all that comes before it.
-local function asks(qid)
-    local most = QCG:Get(qid, "req") or 0
-    chainOf(qid, function(p) most = math.max(most, QCG:Get(p, "req") or 0) end, { [qid] = true })
-    return most
 end
 
 local function ticked(area)
@@ -204,6 +221,22 @@ local function inChains(qid)
         end
     end
     return chains[qid] or false
+end
+-- The level you are up to a quest on the way to one of a dungeon's: not much harder than you, or when it is one of another
+-- dungeon, the level of that.
+local function readyAt(qid, area)
+    local inst = QCG:Get(qid, "inst")
+    if inst == area then return forLevel(area) or 0 end
+    return inst and forLevel(inst) or not inst and (QCG:Get(qid, "level") or 0) - QCG.PACE.above or 0
+end
+-- The level a dungeon's quest can be done at, with all that comes before it.
+local function asks(qid)
+    local most, area = QCG:Get(qid, "req") or 0, QCG:Get(qid, "inst")
+    local function count(p) most = math.max(most, QCG:Get(p, "req") or 0, readyAt(p, area)) end
+    local function first(p) for _, b in ipairs(QCG:DoBefore(p)) do if inChains(b) and QCG:HoldsBack(b, p) then count(b) end end end
+    first(qid)
+    chainOf(qid, function(p) count(p); first(p) end, { [qid] = true })
+    return most
 end
 -- Whether taking a quest would cost you one of those.
 local function costsOne(qid)
@@ -325,16 +358,16 @@ local function doneThere(qid, places)
     return known and close(to, places, TOWN) or not known and close(from, places, NEAR) and close(to, places, NEAR)
 end
 RULES.dungeon = {
-    -- It is in a chain that leads to a dungeon quest, or on the way. Until you are up to the dungeon nothing is done in one.
-    allows = function(qid, key) return not (QCG:TooLowFor(key) and QCG:Get(qid, "inst")) or QCG:Status(qid) == "active" end,
+    -- It is in a chain that leads to a dungeon quest, or on the way: once you are up to it.
+    allows = function(qid, key) return QCG:Status(qid) == "active" or readyAt(qid, idOf(key)) <= (UnitLevel("player") or 1) end,
     targets = function(key)
         local out, level, early = {}, UnitLevel("player") or 1, QCG:TooLowFor(key)
         for _, qid in ipairs(legGroup(key).quests) do
             if wanted(qid) and not QCG:OutLevelled(qid) then
                 if not early then out[#out + 1] = qid end
-                -- Of one you can't take yet, what comes before it, as far as that isn't too hard yet either.
+                -- Of one you can't take yet, what comes before it.
                 if QCG:Status(qid) ~= "active" and (early or asks(qid) > level) and ofYours(qid) then
-                    chainOf(qid, function(p) if harder(p) <= QCG.PACE.above then out[#out + 1] = p end end, { [qid] = true })
+                    chainOf(qid, function(p) out[#out + 1] = p end, { [qid] = true })
                 end
             end
         end
@@ -507,29 +540,6 @@ function QCG:TrimRoute(steps, from, needs, breathe)
 end
 
 ---------------------------------------------------------------------- the next leg
--- The level a dungeon is for: when half its quests can be taken and are no more than a little harder than you.
--- It comes up again for those that ask for more. Nil when it has none for you. Second: how hard they are.
-local ALLOWED = { other = true, unavailable = true, unknown = true, offseason = true, noskill = true, missed = true }
-local function forLevel(area)
-    local asks, levels = {}, {}
-    for _, qid in ipairs(questsOf(area)) do
-        if not ALLOWED[QCG:Status(qid)] and wanted(qid) or QCG:Status(qid) == "done" then
-            asks[#asks + 1] = QCG:Get(qid, "req") or 0
-            levels[#levels + 1] = QCG:Get(qid, "level") or 0
-        end
-    end
-    if #asks == 0 then return end
-    table.sort(asks)
-    table.sort(levels)
-    local ask, level = asks[math.ceil(#asks / 2)], levels[math.ceil(#levels / 2)]
-    return math.max(ask, level - 2), level
-end
--- Whether you aren't up to a leg's dungeon yet: until then it only has what comes before its quests.
-function QCG:TooLowFor(key)
-    local level = isDungeon(key) and forLevel(idOf(key))
-    return level ~= nil and level ~= false and level > (UnitLevel("player") or 1)
-end
-
 -- The dungeons that have quests for you, easiest first: { { area, name, raid, level, quests, done, chosen } }.
 function QCG:DungeonList()
     local out = {}
@@ -606,7 +616,7 @@ local function nextUp()
     for _, d in ipairs(QCG:DungeonList()) do
         if d.chosen and d.done < d.quests then
             local level = d.level > own and d.level or nil
-            for _, qid in ipairs(not level and questsOf(d.area) or {}) do -- those that ask for more than the others
+            for _, qid in ipairs(not level and questsOf(d.area) or {}) do -- those that take more than the others
                 if ofYours(qid) then
                     local at = asks(qid)
                     if at > own and at < (level or 1000) then level = at end

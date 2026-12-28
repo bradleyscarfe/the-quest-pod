@@ -23,6 +23,7 @@
 - Guide header: between two dungeons it says what you are doing, such as "5 quests to level 24 for Shadowfang Keep". The tab keeps the name of the dungeon.
 - Guide setup: when no dungeon fits your level yet, the last step says which one is next, at what level, and that the guide starts with quests to get there.
 - Dungeon guide, chains: breadcrumbs come first here too, when they lead to a dungeon quest or to one you need for it.
+- Dungeon guide, too early: a chain quest waits while it is more than three levels above you, or in another dungeon you are too low for. Before, the chain of one dungeon could send you into a much harder one, such as a level 49 quest in Maraudon at level 35.
 - Dungeon guide, quests in the same area: a quest joins when all of it is done within 250 yards of where the dungeon and its chains take you anyway. Who gives it and who takes it may now be up to 1,000 yards away. The distance is measured from the dungeon's own quests only, so extra quests no longer pull in others further and further away.
 - Fix: the dungeon guide could cost you a dungeon quest, because it took the next one while that one was still open. This happened with An Earnest Proposition, Just Compensation and Anthion's Parting Words.
 - Fix: 22 dungeon quests weren't known as one, so they and their chains were left out, such as Shards of the Felvine in Dire Maul. Quests you can only pick up or hand in inside a dungeon now belong to that dungeon too.
