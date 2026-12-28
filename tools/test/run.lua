@@ -737,8 +737,8 @@ FLAGGED, DONE, BAGS = {}, {}, {}
 QCG:Resync(); runTimers()
 TheQuestPodGuide:Hide()
 for qid in pairs(QCG.Quests) do
-    local targets = QCG:ObjectiveTargets(qid)
-    local t = targets[1]
+    local t -- the first the game itself asks for: what is needed for it goes by your bags (first.lua)
+    for _, y in ipairs(QCG:ObjectiveTargets(qid)) do if not y.need then t = y; break end end
     if t and t.item then
         tried = tried + 1
         LOG, READY = { qid }, {}

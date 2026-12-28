@@ -110,6 +110,7 @@ local logNames = {}    -- quest title -> true, for variants of a quest under ano
 local logComplete = {} -- questID -> true when its objectives are done
 local statusCache = {} -- questID -> status
 local reasonCache = {} -- questID -> reason text or false
+local forget           -- further down: empties what is worked out from all this
 local aside = { status = {}, reason = {} } -- the same for another kind of guide (AsMode)
 local player = {}
 local skillRanks = {}  -- skill line -> rank (0 = not learned)
@@ -424,8 +425,8 @@ local function skips()
     QCG.db.skipped[who] = QCG.db.skipped[who] or {}
     return QCG.db.skipped[who]
 end
-function QCG:SkipQuest(qid, guide) skips()[qid] = guide .. (self:IsLogComplete(qid) and "+" or "") end
-function QCG:UnskipQuest(qid) skips()[qid] = nil end
+function QCG:SkipQuest(qid, guide) skips()[qid] = guide .. (self:IsLogComplete(qid) and "+" or ""); forget() end
+function QCG:UnskipQuest(qid) skips()[qid] = nil; forget() end
 function QCG:IsSkipped(qid)
     local guide = skips()[qid]
     -- What was skipped in one kind of guide (Modes.lua) isn't in another.
@@ -449,7 +450,9 @@ end
 --   finish[qid]   what closes once it is handed in and is only given while you have it: to be done
 --                 between taking it and handing it in
 --   before[qid]   what it closes and isn't closed by: to be done first, or it is lost. Not when the two
---                 are further along different branches of a choice, where one never comes before the other
+--                 are further along different branches of a choice, where one never comes before the other.
+--                 Also what leads on to it while there are other ways to it: it isn't closed, but it is no
+--                 use afterwards
 --   rivals[qid]   what it closes and is closed by: only one of them can be done
 -- A quest is never closed by one that it needs: some lists name a quest's own chain.
 local closers, before, rivals, finish
@@ -534,6 +537,11 @@ local function buildClosing()
             end
         end
     end
+    for qid, q in pairs(Quests) do
+        for _, id in ipairs(q[F.first] or {}) do
+            if Quests[id] and not (closes[id] and closes[id][qid]) and not apart(id, qid, closes, {}) then add(before, id, qid) end
+        end
+    end
     for _, t in ipairs({ closers, before, rivals, finish }) do
         for _, list in pairs(t) do table.sort(list) end
     end
@@ -553,6 +561,12 @@ local metBy, refusedBy
 local function has(list, id)
     for _, v in ipairs(list or {}) do if v == id then return true end end
     return false
+end
+
+-- Whether a quest is a breadcrumb to another one: it leads on to it, and isn't needed for it.
+function QCG:LeadsTo(qid, id)
+    local q = Quests[qid]
+    return q[F.bc_for] == id or has(q[F.first], id) or band(q[F.flags] or 0, FLAG.BREADCRUMB) ~= 0 and has(q[F.excl], id)
 end
 
 -- Whether a quest closes this one only when it is handed in, not when it is taken.
@@ -781,9 +795,12 @@ function compute(qid)
     return "available"
 end
 
--- Whether a quest's giver can be found, and isn't an enemy-faction NPC.
+-- Whether a quest's giver can be found, and isn't an enemy-faction NPC. A breadcrumb counts when nobody knows its
+-- giver, unless there is another to do in its place: it is lost if you don't look for it first.
 local function givenToYou(qid)
-    if not QCG:StarterOf(qid) then return false end
+    if not QCG:StarterOf(qid) then
+        return band(Quests[qid][F.flags] or 0, FLAG.BREADCRUMB) ~= 0 and #related("rivals", qid) == 0
+    end
     local npcs = Quests[qid][F.st_npc]
     if not npcs or Quests[qid][F.st_obj] or Quests[qid][F.st_item] then return true end
     for _, id in ipairs(npcs) do
@@ -817,12 +834,17 @@ function QCG:CanStillDo(qid)
     return canDo[qid]
 end
 
--- The first quest that taking this one would close for good while it can still be done, or nil.
+-- Whether one quest of DoBefore still has to be done before the other. A breadcrumb you skipped lets it go on.
+function QCG:HoldsBack(id, qid)
+    return self:CanStillDo(id) and not (self:IsSkipped(id) and self:LeadsTo(id, qid))
+end
+
+-- The first quest to be done before this one that still can be, or nil.
 -- Only the completionist guide goes by that: the others leave such a quest for what it is.
 function QCG:HeldBy(qid)
     if self.db and self.db.guideMode then return end
     for _, id in ipairs(related("before", qid)) do
-        if self:CanStillDo(id) then return id end
+        if self:HoldsBack(id, qid) then return id end
     end
 end
 
@@ -845,8 +867,8 @@ local function closedBefore(qid)
     return first
 end
 
--- A quest's status for this character, and why when it is not available. One that would close another
--- that can still be done isn't available yet: that one comes first.
+-- A quest's status for this character, and why when it is not available. One with another to be done before it
+-- (DoBefore) isn't available yet: that one comes first.
 function QCG:Status(qid)
     if type(qid) == "string" then return self:ErrandDone(qid) and "done" or "active" end
     local s = statusCache[qid]
@@ -857,7 +879,7 @@ function QCG:Status(qid)
             local first = self:HeldBy(qid)
             if first then
                 local fs, asks = compute(first)
-                s, reason = "locked", "Do " .. QCG:Name(first) .. " first: this closes it"
+                s, reason = "locked", "Do " .. QCG:Name(first) .. " first: " .. (has(related("closers", first), qid) and "this closes it" or "it leads to this")
                     .. (fs == "lowlevel" and " (level " .. Quests[first][F.req] .. ")"
                         or fs == "needs" and " (" .. asks:sub(1, 1):lower() .. asks:sub(2) .. ")" or "")
             end
@@ -1121,8 +1143,10 @@ function QCG:QuestTooltip(tip, qid, what, why)
     if reason and status ~= "done" and status ~= "active" then
         tip:Warn((status == "noskill" and "Needs " or "") .. reason .. (status == "locked" and reason:find("^Needs") and " first" or ""))
     end
-    local first, other = self:DoBefore(qid), self:RivalsOf(qid)
+    local first, leads, other = {}, {}, self:RivalsOf(qid)
+    for _, id in ipairs(self:DoBefore(qid)) do table.insert(has(related("closers", id), qid) and first or leads, id) end
     if #first > 0 then tip:Warn("Do " .. named(first, "and") .. " first: taking this closes " .. (#first == 1 and "it" or "them")) end
+    if #leads > 0 then tip:Warn("Do " .. named(leads, "and") .. " first: " .. (#leads == 1 and "it leads" or "they lead") .. " to this") end
     if #other > 0 then tip:Warn("Only one can be done: this or " .. named(other, "or")) end
     if q[F.parent] and self:IsInLog(q[F.parent]) then tip:Warn("Given only while you have " .. self:Name(q[F.parent])) end
     if #self:FinishBefore(qid) > 0 then tip:Warn("Do " .. named(self:FinishBefore(qid), "and") .. " before you hand it in") end
@@ -1147,7 +1171,7 @@ local function try(what, fn, ...)
 end
 
 local pending, logChanged = false, false
-local function forget()
+function forget()
     wipe(statusCache)
     wipe(canDo)
     wipe(reasonCache)

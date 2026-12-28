@@ -149,9 +149,10 @@ for n,key in ipairs(keys) do if n%parts==part and (not os.getenv("KEY") or os.ge
         for _,id in ipairs(ids or {}) do if not shown[id] then error("a choice not shown: "..id.." for "..x.qid) end end
         local names={} for id in pairs(shown) do names[QCG:Name(id)]=true end names[QCG:Name(x.qid)]=true
         for _,v in ipairs(shuts[x.qid] or {}) do
-          if v~=x.qid and not through(v,shown,0) and not QCG:HasFlag(v,QCG.FLAG.REPEATABLE) and not names[QCG:Name(v)] and QCG:CanStillDo(v) and not QCG:IsInLog(v)
+          if QCG:IsSkipped(v) and QCG:LeadsTo(v,x.qid) then passed=(passed or 0)+1 -- a breadcrumb skipped with the button
+          elseif v~=x.qid and not through(v,shown,0) and not QCG:HasFlag(v,QCG.FLAG.REPEATABLE) and not names[QCG:Name(v)] and QCG:CanStillDo(v) and not QCG:IsInLog(v)
             and not (QCG:Get(v,"after")==x.qid or QCG:Get(v,"parent")==x.qid or (function() for _,f in ipairs(QCG:FinishBefore(x.qid)) do if f==v then return true end end end)()) then error("taking "..x.qid.." loses "..v.." "..QCG:Name(v)) end
-          if v~=x.qid and not shown[v] and QCG:Get(v,"bc_for")==x.qid and QCG:CanStillDo(v) then error("taking "..x.qid.." skips the breadcrumb "..v) end
+          if v~=x.qid and not shown[v] and not QCG:IsSkipped(v) and QCG:Get(v,"bc_for")==x.qid and QCG:CanStillDo(v) then error("taking "..x.qid.." skips the breadcrumb "..v) end
         end
         if ids then offered=offered+1
           local other for _,id in ipairs(ids) do if id~=x.qid and QCG:Status(id)=="available" then other=id end end
@@ -163,7 +164,7 @@ for n,key in ipairs(keys) do if n%parts==part and (not os.getenv("KEY") or os.ge
             for _,y in ipairs(st2.steps) do if not y.optional and not QCG:StepDone(y) then x=y break end end
             stop,last,took=st2,st2,x.qid
             if x.spot and x.spot.x then here={x.spot.map,x.spot.x,x.spot.y} end
-            if QCG:Status(x.qid)~=(x.kind=="accept" and "available" or "active") then error("not possible after picking: "..x.kind.." "..x.qid) end
+            if QCG:Status(x.qid)~=((x.kind=="accept" or x.fetch) and "available" or "active") then error("not possible after picking: "..x.kind.." "..x.qid) end
             if x.kind=="accept" and x.qid~=other then goto_next=true end
           elseif other and offered%3==2 then took=other elsewhere=elsewhere+1 end -- take another one in the game, without telling the guide
         end
@@ -237,8 +238,11 @@ for n,key in ipairs(keys) do if n%parts==part and (not os.getenv("KEY") or os.ge
         FAILED[x.qid]=nil for i,q in ipairs(LOG) do if q==x.qid then table.remove(LOG,i) break end end
       end
       if fails then -- nothing gained
-      elseif x.kind=="accept" then table.insert(LOG,took) elseif x.fetch then BAGS[x.target.item]=x.target.count fire("BAG_UPDATE_DELAYED") fetched=(fetched or 0)+1 elseif x.kind=="do" then READY[x.qid]=true
-      else for i,q in ipairs(LOG) do if q==x.qid then table.remove(LOG,i) break end end FLAGGED[x.qid]=true fire("QUEST_TURNED_IN",x.qid) end
+      elseif x.kind=="accept" then table.insert(LOG,took) elseif x.fetch then BAGS[x.target.item]=x.target.count fire("BAG_UPDATE_DELAYED") fetched=(fetched or 0)+1
+      elseif x.kind=="do" and x.target and x.target.need then BAGS[x.target.item]=40 fire("BAG_UPDATE_DELAYED") needed=(needed or 0)+1
+      elseif x.kind=="do" then READY[x.qid]=true
+        for _,t in pairs(x.target and x.target.needs or {}) do if QCG:ItemCount(t.item)==0 then error("sent to "..x.target.label.." without "..t.name..": "..x.qid) end end
+      else for i,q in ipairs(LOG) do if q==x.qid then table.remove(LOG,i) break end end FLAGGED[x.qid]=true fire("QUEST_TURNED_IN",x.qid) for _,t in ipairs(QCG:ObjectiveTargets(x.qid)) do if t.need then BAGS[t.item]=nil end end end
       fire("QUEST_LOG_UPDATE") 
       runTimers() played=played+1
       if not fails and not QCG:StepDone(x) then error("stuck: "..x.kind.." "..x.qid.." "..QCG:Name(x.qid).." "..QCG:Status(x.qid)) end
@@ -259,4 +263,4 @@ for n,key in ipairs(keys) do if n%parts==part and (not os.getenv("KEY") or os.ge
   if not ok then io.write("FAIL ",key," ",tostring(err),"\n") end
 end end
 for why,n in pairs(whys) do io.write("WHY ",why," = ",n,"\n") end
-io.write("ERRANDS ",errands or 0,"\n") io.write("FLIGHT PATHS ",learned or 0,"\n") io.write("AUCTION HOUSES ",bought or 0,"\n") io.write("FETCHED FIRST ",fetched or 0,"\n") io.write("CHOICES ",offered,", picked another ",switched,", took another ",elsewhere,"\n") io.write("NOT OFFERED ",refused or 0,"\n") io.write("LISTS CHECKED ",twice or 0,"\n") io.write("STEPS SKIPPED ",stepsSkipped or 0,"\n") io.write("SKIPPED ",skippedAll or 0,", waiting on a skipped one ",waiting or 0,"\n") io.write("FAILED ON PURPOSE ",failures,"\n") io.write("END\n")]]))(part,parts)
+io.write("ERRANDS ",errands or 0,"\n") io.write("FLIGHT PATHS ",learned or 0,"\n") io.write("AUCTION HOUSES ",bought or 0,"\n") io.write("FETCHED FIRST ",fetched or 0,", for an objective ",needed or 0,"\n") io.write("CHOICES ",offered,", picked another ",switched,", took another ",elsewhere,"\n") io.write("NOT OFFERED ",refused or 0,"\n") io.write("LISTS CHECKED ",twice or 0,"\n") io.write("STEPS SKIPPED ",stepsSkipped or 0,"\n") io.write("SKIPPED ",skippedAll or 0,", waiting on a skipped one ",waiting or 0,", breadcrumbs passed over by skipping ",passed or 0,"\n") io.write("FAILED ON PURPOSE ",failures,"\n") io.write("END\n")]]))(part,parts)

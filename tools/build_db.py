@@ -30,6 +30,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # not there with python3 -I
+import breadcrumbs
+
 SRC, REPO = sys.argv[1], sys.argv[2]
 
 
@@ -393,7 +396,7 @@ for qid in sorted(all_ids):
         need=sorted(set(ids(q.get("requiredSourceItems"))) - {i for i, _ in obj_item} - {int(q.get("sourceItemId") or 0)}),
         skill=skill, minrep=minrep, maxrep=maxrep, src=src, swap=0,
         parent=q.get("parentQuest") or 0, after=q.get("availableStartingWith") or 0, off_by=q.get("disabledByQuest") or 0,
-        spell=known_spell, legacy=legacy, obj_go=obj_go,
+        spell=known_spell, legacy=legacy, obj_go=obj_go, first=[],
     )
     if known == set() and (pre_all or pre_any) and q:
         weak_pre.add(qid)
@@ -608,6 +611,14 @@ def chain_head(qid, seen=None):
 for qid, r in quests.items():
     r["head"] = chain_head(qid)
 
+# The breadcrumbs that QuestieDB doesn't say are one.
+att_next = {qid: ids(att_rec(qid).get("nextQuests")) for qid in quests if att_rec(qid).get("isBreadcrumb") and att_rec(qid).get("nextQuests")}
+breadcrumbs.write_next(att_next)
+linked = breadcrumbs.link(quests, att_next)
+report["breadcrumb closed by the quest it leads to (added)"] = linked["closed"]
+report["breadcrumb that is one of several ways in: done first (added)"] = linked["first"]
+report["breadcrumb without a giver: that of its other version (added)"] = linked["giver"]
+
 # ---------------------------------------------------------------- the dungeon of each quest
 def dungeons_of(ents, table):
     """For each mob or object: the dungeons it is in, if it is nowhere else."""
@@ -760,7 +771,7 @@ QFIELDS = ["name", "level", "req", "maxlvl", "side", "races", "classes", "zone",
            "st_npc", "st_obj", "st_item", "en_npc", "en_obj", "pre_all", "pre_any", "bc_for", "bcs", "excl",
            "lock_by", "nxt", "unlocks", "head", "obj_kill", "obj_obj", "obj_item", "obj_text", "qitems",
            "rew_fixed", "rew_choice", "money", "xp", "rep", "skill", "minrep", "maxrep", "src",
-           "parent", "after", "off_by", "spell", "swap", "legacy", "obj_go", "need", "inst"]
+           "parent", "after", "off_by", "spell", "swap", "legacy", "obj_go", "need", "inst", "first"]
 EMPTY = (0, "", None)
 
 os.makedirs(os.path.join(REPO, "Data"), exist_ok=True)
