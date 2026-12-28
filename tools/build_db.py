@@ -32,6 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # not there with python3 -I
 import breadcrumbs
+import dungeons as dungeon_quests
 
 SRC, REPO = sys.argv[1], sys.argv[2]
 
@@ -650,7 +651,17 @@ for qid, r in quests.items():
     if votes:
         r["inst"] = max(sorted(votes), key=lambda d: votes[d])
         report["quest listed elsewhere that is done in a dungeon"].append(f"{title(qid)}: {dungeons[r['inst']]['name']}")
-    elif r["flags"] & (FL_DUNGEON | FL_RAID) and not r["flags"] & FL_UNAVAILABLE:
+
+
+def inside(kind, i):
+    """See dungeon_quests.link."""
+    found = dungeons_of([i], npcs if kind == "npc" else objs)
+    return None if not found else next(iter(found[0])) if len(found[0]) == 1 else 0
+
+
+report["quest listed elsewhere that is a dungeon's (added)"] = dungeon_quests.link(quests, {a: d["name"] for a, d in dungeons.items()}, inside)
+for qid, r in quests.items():
+    if not r["inst"] and r["flags"] & (FL_DUNGEON | FL_RAID) and not r["flags"] & FL_UNAVAILABLE:
         report["dungeon quest of which the dungeon isn't known"].append(title(qid))
 
 # ---------------------------------------------------------------- entities we need

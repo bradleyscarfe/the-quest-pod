@@ -26,6 +26,7 @@ QCG.GuideMap = QCG.GuideMap or function(_, key) return tonumber((key or ""):matc
 QCG.GuideGroup = QCG.GuideGroup or function(_, key) return QCG:GetGroups()[key] end
 
 local savedLeft -- further down: what the levelling guide left out of a zone
+local levelYards -- further down: how much a level counts in the order of a guide
 
 ---------------------------------------------------------------------- building a guide
 local function giverKey(qid)
@@ -183,7 +184,7 @@ function QCG:BuildGuide(key, from, order, how)
         if chosen[qid] ~= nil then return chosen[qid] end
         if rules then
             if left and left[qid] then return false end
-            if not rules.allows(qid) then return false end
+            if not rules.allows(qid, key) then return false end
         elseif self:Status(qid) ~= "active" and (not always and not self:CategoryShown(qid)
             or zone and self:OnlyInside(qid)) then return false end -- a zone's guide sends nobody into a dungeon to pick a quest up
         if SKIP[(self:Status(qid))] or self:IsSkipped(qid) then chosen[qid] = false; return false end
@@ -229,18 +230,24 @@ function QCG:BuildGuide(key, from, order, how)
             end
         end
         -- What this quest closes (a breadcrumb into it, an earlier errand) has to be done first, or it is lost.
-        if not rules and self:Status(qid) ~= "active" and not self:IsFailed(qid) then
+        local function first(b) -- see GuideRules (Modes.lua); the completionist's guide passes nothing over
+            if not rules then return "wait" end
+            return rules.before and rules.before(b, qid, reason)
+        end
+        if self:Status(qid) ~= "active" and not self:IsFailed(qid) then
             for _, b in ipairs(self:DoBefore(qid)) do
-                if want(b, (self:LeadsTo(b, qid) and "Breadcrumb to " or "Closed by ") .. name, true) then d[#d + 1] = b
-                elseif self:HoldsBack(b, qid) then return drop() end
+                local how = first(b)
+                if how and want(b, (self:LeadsTo(b, qid) and "Breadcrumb to " or "Closed by ") .. name, true) then d[#d + 1] = b
+                elseif how == "wait" and self:HoldsBack(b, qid) then return drop() end
             end
         end
         -- What is only given while you have this one has to be done before this is handed in.
-        for _, b in ipairs(rules and {} or self:FinishBefore(qid)) do
-            if want(b, "Only while you have " .. name, true) then
+        for _, b in ipairs(self:FinishBefore(qid)) do
+            local how = first(b)
+            if how and want(b, "Only while you have " .. name, true) then
                 deps.finish[qid] = deps.finish[qid] or {}
                 table.insert(deps.finish[qid], b)
-            elseif self:CanStillDo(b) then
+            elseif how == "wait" and self:CanStillDo(b) then
                 if self:Status(qid) ~= "active" then return drop() end
                 unfinished[qid] = true
             end
@@ -294,7 +301,7 @@ function QCG:BuildGuide(key, from, order, how)
     more = rules ~= nil
     while more do
         more = false
-        for _, qid in ipairs(rules.more(key, chosen, opensUp)) do more = want(qid, "Close to the way") or more end
+        for _, qid in ipairs(rules.more(key, chosen, opensUp, why)) do more = want(qid, self.CLOSE_BY) or more end
     end
     for _, qid in ipairs(self:PickedIn(key)) do want(qid, "Your choice", true) end
 
@@ -370,12 +377,14 @@ function QCG:BuildGuide(key, from, order, how)
         for _, p in ipairs(deps.taken[qid] or {}) do table.insert(needs[qid], p) end
     end
     -- A guide that doesn't go out of its way for what a quest closes still does it first when it is in.
+    local function known(list, b) for _, p in ipairs(list or {}) do if p == b then return true end end return false end
     for _, qid in ipairs(rules and plan or {}) do
         for _, b in ipairs(self:DoBefore(qid)) do
-            if chosen[b] and not closed[b] and self:Status(qid) ~= "active" and not reaches(b, qid, {}) then table.insert(deps[qid], b) end
+            if chosen[b] and not closed[b] and self:Status(qid) ~= "active" and not known(deps[qid], b)
+                and not reaches(b, qid, {}) then table.insert(deps[qid], b) end
         end
         for _, b in ipairs(self:FinishBefore(qid)) do
-            if chosen[b] and not closed[b] and not reaches(b, qid, {}) then
+            if chosen[b] and not closed[b] and not known(deps.finish[qid], b) and not reaches(b, qid, {}) then
                 deps.finish[qid] = deps.finish[qid] or {}
                 table.insert(deps.finish[qid], b)
             end
@@ -391,10 +400,10 @@ function QCG:BuildGuide(key, from, order, how)
     local home = map or id > 0 or nil -- a zone's map, or a dungeon; not a class or a profession
     local begun = self:GuideBegun(key)
     local o = { from = from, home = home, begun = begun and home == map,
-        errands = rules and rules.errands and rules.errands(key, chosen) or self.ErrandsIn and self:ErrandsIn(key),
+        errands = rules and rules.errands and rules.errands(key, chosen, why) or self.ErrandsIn and self:ErrandsIn(key),
         prepare = not begun and self.AuctionStep ~= nil and self:Option("auction"),
         list = how == "list", think = options.rounds and how, breathe = options.breathe,
-        doors = rules ~= nil, dungeon = rules and home == true and id or nil }
+        doors = rules ~= nil, dungeon = rules and home == true and id or nil, levelYards = levelYards(key) }
     local steps = self:OrderActions(plan, deps, why, inGroup, unfinished, o)
     if how == "list" then return steps end
     if rules and map and not left then -- a levelling guide: without what isn't worth its time
@@ -863,13 +872,15 @@ end
 -- A rare or a place to discover is no part of a story: it goes where it is on the way, and only gives way a
 -- little to quests that are easier.
 local ERRAND_YARDS = 3
-local function levelCost(x, a, y, b)
+-- How much a level counts in a guide's order: hardly at all in one for experience.
+function levelYards(key) return QCG.IsForXP and QCG:IsForXP(key) and QCG.PACE.levelYards or QCG.LEVEL_YARDS end
+local function levelCost(x, a, y, b, yards)
     if not (a and b) or a == b then return 0 end
     if x.errand or y.errand then
         if x.errand and (y.errand or a < b) or y.errand and b < a then return 0 end
         return (b - a) * ERRAND_YARDS
     end
-    return (b - a) * (QCG.GuideMode and QCG:GuideMode() == "level" and QCG.PACE.levelYards or QCG.LEVEL_YARDS)
+    return (b - a) * yards
 end
 
 -- How long the way from one step to another takes, in yards on foot; nothing where a place isn't known.
@@ -901,7 +912,7 @@ waits for it.
 `o`: { from = where it starts, home = see above, begun = whether you are past gathering, errands = more
 steps for the zone, prepare = whether to go to the auction house first, list = true for only the steps, in no
 order, think = time to work on the route for longer: { rounds = how often to try again, breathe = a function
-to call all the while, which lets the game go on } }. ]]--
+to call all the while, which lets the game go on }, levelYards = see levelYards }. ]]--
 function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     local byQuest, inPlan = {}, {}
     local breathe = o.breathe or function() end
@@ -1182,7 +1193,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     end
 
     local levels = {}
-    local function passing(x, y) return levelCost(x, levels[x], y, levels[y]) end
+    local function passing(x, y) return levelCost(x, levels[x], y, levels[y], o.levelYards or QCG.LEVEL_YARDS) end
 
     -- Puts a step where it costs least, after position lo and up to hi. The cost is from position lo on.
     local function bestPlace(x, lo, hi)
@@ -2184,10 +2195,10 @@ end
 local function wayThrough(steps, from)
     local far, turn, at = 0, 0, from or {}
     if not from then at.cont, at.north, at.west = QCG:PlayerWorldPos() end
-    local levels = {}
+    local levels, yards = {}, levelYards(planCache.key)
     for i, x in ipairs(steps) do
         levels[i] = countsAs(x)
-        for j = 1, levels[i] and i - 1 or 0 do turn = turn + math.max(0, levelCost(x, levels[i], steps[j], levels[j])) end
+        for j = 1, levels[i] and i - 1 or 0 do turn = turn + math.max(0, levelCost(x, levels[i], steps[j], levels[j], yards)) end
         if x.spot and x.spot.cont then
             far = far + wayTo(at, x.spot)
             at = x.spot
@@ -2527,17 +2538,21 @@ local function drawHeader()
     local key, mode = QCG.db.guideZone, QCG:GuideMode()
     local group = key and QCG:GuideGroup(key)
     drawTabs()
-    setTitle(group ~= nil and mode ~= "level")
+    local levelling = mode == "level" or key ~= nil and QCG:IsForXP(key)
+    local goal = QCG:NextDungeon()
+    setTitle(group ~= nil and not (levelling or goal))
     if not group then
         sub:SetText(mode ~= "complete" and QCG:LegState() or "No guide open. The + above starts one.")
         return
     end
-    if mode == "level" then -- it takes what is worth it now, so there is nothing to count up to
+    if levelling or goal then -- it takes what is worth it now, so there is nothing to count up to
         local quests, n = {}, 0
         for _, x in ipairs(QCG:GuideSteps()) do
             if not quests[x.qid] then quests[x.qid], n = true, n + 1 end
         end
-        sub:SetText(n > 0 and string.format("Levelling, %d %s to do here", n, n == 1 and "quest" or "quests") or QCG:LegState() or "Levelling")
+        local count = n .. " " .. (n == 1 and "quest" or "quests")
+        if goal and n > 0 then sub:SetText(string.format("%s to level %d for %s", count, goal.level, goal.name))
+        else sub:SetText(n > 0 and "Levelling, " .. count .. " to do here" or QCG:LegState() or "Levelling") end
         return
     end
     local done, total, skipped = QCG:GuideProgress(key)

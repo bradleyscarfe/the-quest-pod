@@ -148,7 +148,7 @@ local function count(n, one, many) return n .. " " .. (n == 1 and one or many) e
 
 local DETAILS = {
     complete = function(z) return count(z.near, "quest", "quests") .. " around your level, " .. z.done .. " of " .. z.total .. " done" end,
-    dungeon = function(z) return "Level " .. z.level .. ", " .. z.done .. " of " .. z.quests .. " quests done" end,
+    dungeon = function(z) return z.why or "Level " .. z.level .. ", " .. z.done .. " of " .. z.quests .. " quests done" end,
     level = function(z) return "About " .. rough(z.rate) .. " experience an hour, " .. count(z.quests, "quest", "quests") end,
 }
 
@@ -177,7 +177,7 @@ local function createZones(page)
 
     local EMPTY = {
         complete = { "Nothing left around your level", "Choose any zone below, or turn on more quest types in the settings." },
-        dungeon = { "No dungeon for you now" },
+        dungeon = { "No dungeon for you now" }, -- why: draft.why
         level = { "No zone for you now", QCG.NO_ZONE },
     }
     page.Refresh = function()
@@ -199,6 +199,7 @@ local function createZones(page)
                 item.selected = z.key == draft.key
                 item:SetWords(z.name, DETAILS[draft.mode](z))
                 item:SetEnd(i == 1 and "Best for you" or open and "Already open" or "", i == 1)
+                item.note:SetWidth(item.words:GetWidth() - item.side:GetStringWidth() - SPACE.s16)
                 item:Paint()
             end
         end
@@ -222,7 +223,11 @@ local function createZones(page)
             end)
         else
             QCG:AsMode(draft.mode, function()
-                if draft.mode == "complete" then draft.best = QCG:BestGroups(BEST) else draft.best, draft.why = QCG:BestDungeons(BEST) end
+                if draft.mode == "complete" then draft.best = QCG:BestGroups(BEST); return end
+                local later
+                draft.best, draft.why, later = QCG:BestDungeons(BEST)
+                -- None yet: the guide begins where you are, and levels you up for the next one.
+                if later then draft.best[1] = { name = "Where you are now", why = draft.why } end
             end)
         end
         draft.key = draft.best[1] and draft.best[1].key
