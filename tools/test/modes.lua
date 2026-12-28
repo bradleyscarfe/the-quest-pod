@@ -1,29 +1,37 @@
 -- Plays one character through the levelling guide, or the dungeon guide, in a world where the zones lie as they do
 -- in the game, and checks the rules of each. Run from the repo's root:
 --   lua5.1 tools/test/modes.lua <level|dungeon> <Alliance|Horde> [PACE="worth=0.5": other numbers to reckon with; OPTIONS="auction=on rares=on": other than its own; LIST=1: every leg; STEPS=1: every step]
+--   RACE=5: an undead, from where they start; ONLY=2437: with no other dungeon ticked than Ragefire Chasm
+--   SAVE=<folder>: keeps how the character is at each level there; FROM=<file>: goes on from one of those
 local mode, side = arg[1], arg[2]
+local RACES = { [5] = { 'return "Undead", "Scourge", 5', "{ 1420, 30, 71 }" } } -- others start with their side's first race
+local race = RACES[tonumber(os.getenv("RACE") or 0)] or side == "Horde" and { 'return "Orc", "Orc", 2', "{ 1411, 43, 68 }" }
+    or { 'return "Human", "Human", 1', "{ 1429, 48, 43 }" }
 local src = io.open("tools/test/run.lua"):read("*a")
 local i = src:find("\nlocal function fire%(")
 src = src:sub(1, select(2, src:find("runTimers%(%)", i)))
-if side == "Horde" then
-    src = src:gsub('return "Alliance" end', 'return "Horde" end', 1):gsub('return "Human", "Human", 1', 'return "Orc", "Orc", 2', 1)
-end
+src = src:gsub('return "Alliance" end', 'return "' .. side .. '" end', 1):gsub('return "Human", "Human", 1', race[1], 1)
 src = src:gsub("LEVEL = 20", "LEVEL = 1", 1):gsub("DONE = %b{}", "DONE = {}", 1)
     :gsub("C_Map%.GetPlayerMapPosition = function", 'C_Map.GetWorldPosFromMapPos = dofile("tools/test/world.lua")(vec)\n%0', 1)
 assert(loadstring(src .. [==[
-local mode, side = ...
+local mode, side, here = ...
 local QCG, F, FLAG = ns, ns.QuestFields, ns.FLAG
 LOG, READY, FLAGGED, FAILED = {}, {}, {}, {}
 QCG.THINK_ROUNDS = false
 for k, v in (os.getenv("PACE") or ""):gmatch("(%w+)=([%d.]+)") do QCG.PACE[k] = tonumber(v) end -- to compare
 if TheQuestPodGuide then TheQuestPodGuide:Hide() end -- only the planning is of interest
-local here = side == "Horde" and { 1411, 43, 68 } or { 1429, 48, 43 }
 C_Map.GetBestMapForUnit = function() return here[1] end
 C_Map.GetPlayerMapPosition = function() return vec(here[2] / 100, here[3] / 100) end
 C_QuestLog.GetAllCompletedQuestIDs = function()
     local done = {}
     for qid in pairs(FLAGGED) do done[#done + 1] = qid end
     return done
+end
+-- What the game lists for a quest: nothing for one that only sends you to somebody.
+C_QuestLog.GetQuestObjectives = function(q)
+    local t = QCG.Quests[q]
+    if t and not (t[F.obj_kill] or t[F.obj_item] or t[F.obj_obj] or t[F.obj_go]) then return {} end
+    return { { text = "Something: 0/1", numFulfilled = 0, numRequired = 1, finished = false } }
 end
 -- What each level takes in Classic.
 local NEED = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400, 16000, 17700, 19400,
@@ -39,9 +47,47 @@ local errandDone = QCG.ErrandDone
 function QCG:ErrandDone(id) return id ~= "auction" and been[id] or errandDone(self, id) end
 local xp, seconds, legs, steps, quests = 0, 0, 0, 0, 0
 local forXP, given = 0, 0 -- the quests in zones for their experience, and the levels no quest was left for
-local function toLevel(n) LEVEL = n; fire("PLAYER_LEVEL_UP", n); QCG:Resync(); runTimers() end
+function UnitXP() return xp end
+function UnitXPMax() return NEED[LEVEL] or 1 end
+local entered = {}
+-- Into a dungeon only with every quest for it that is to be had outside, or that is done already.
+local function enter(area)
+    if entered[area] then return end
+    entered[area] = true
+    io.write(("  into %s at level %d after %.1f hours, %d quests\n"):format(QCG:DungeonName(area), LEVEL, seconds / 3600, quests))
+    local inThere = {} -- the quests with something to do in it
+    for _, x in ipairs(QCG:GuideSteps()) do if x.spot and x.spot.inside == area then inThere[x.qid] = true end end
+    local function opensThere(qid)
+        for _, list in ipairs({ QCG:Get(qid, "pre_all") or {}, QCG:Get(qid, "pre_any") or {}, QCG:DoBefore(qid), QCG:FinishBefore(qid) }) do
+            for _, p in ipairs(list) do
+                if QCG:Status(p) ~= "done" and (inThere[p] or opensThere(p)) then return true end
+            end
+        end
+        return false
+    end
+    for _, x in ipairs(QCG:GuideSteps()) do
+        if x.kind == "accept" and QCG.Quests[x.qid][F.inst] == area and not (x.spot and x.spot.inside) then
+            check(opensThere(x.qid), "went in without", x.qid, QCG:Name(x.qid))
+        end
+    end
+end
+local function save()
+    local out = { ("return { level = %d, xp = %d, seconds = %d, quests = %d, here = { %s }"):format(LEVEL, xp, seconds, quests, table.concat(here, ", ")) }
+    for name, t in pairs({ log = LOG, ready = READY, flagged = FLAGGED, bags = BAGS }) do
+        out[#out + 1] = ", " .. name .. " = {"
+        for k, v in pairs(t) do if type(k) == "number" then out[#out + 1] = (" [%d] = %s,"):format(k, tostring(v)) end end
+        out[#out + 1] = " }"
+    end
+    local f = assert(io.open(os.getenv("SAVE") .. "/" .. mode .. side .. LEVEL .. ".lua", "w"))
+    f:write(table.concat(out), " }\n"); f:close()
+end
+local function toLevel(n)
+    LEVEL = n; fire("PLAYER_LEVEL_UP", n); QCG:Resync(); runTimers()
+    if os.getenv("SAVE") then save() end
+end
 local function act(x)
     local from = spotHere()
+    if x.spot and x.spot.inside then enter(x.spot.inside) end
     if x.spot and x.spot.cont then
         seconds = seconds + QCG:TravelYards(from, x.spot, 0) / QCG.PACE.speed
         here = { x.spot.map, x.spot.x, x.spot.y }
@@ -62,7 +108,7 @@ local function act(x)
             check(QCG:Option("elite") or not QCG:GroupKind(x.qid), "for a group:", x.qid, QCG:Name(x.qid))
             check((QCG:Get(x.qid, "level") or 0) <= LEVEL + QCG.PACE.above, "too hard:", x.qid, QCG:Name(x.qid))
         end
-        if mode == "dungeon" and not QCG:IsForXP(QCG.db.guideZone) and x.why ~= QCG.CLOSE_BY then
+        if mode == "dungeon" and not QCG:IsForXP(QCG.db.guideZone) and not x.extra then
             for _, b in ipairs(QCG:DoBefore(x.qid)) do
                 local other = false -- another version of it that is still to come
                 for _, r in ipairs(QCG:RivalsOf(b)) do other = other or r ~= x.qid and QCG:CanStillDo(r) end
@@ -100,6 +146,8 @@ for k, v in (os.getenv("OPTIONS") or ""):gmatch("(%w+)=(%w+)") do QCG.db.options
 QCG:StartGuide(mode); runTimers()
 -- The dungeon quests this character can do in its life: none of them may be lost on the way.
 local mine = {}
+local ONLY = tonumber(os.getenv("ONLY") or "")
+if ONLY then for area in pairs(QCG.Dungeons) do QCG:ChooseDungeon(area, area == ONLY) end end
 local function shown(qid)
     for _, cat in ipairs(QCG.CATEGORIES) do
         if cat.key ~= "dungeon" and cat.key ~= "elite" and not QCG.db.show[cat.key] and QCG:InCategory(qid, cat) then return false end
@@ -109,10 +157,16 @@ end
 LEVEL = 60; QCG:Resync()
 for qid, q in pairs(QCG.Quests) do
     local d = QCG.Dungeons[q[F.inst] or 0]
-    if d and not d[2] and shown(qid) and QCG:CanStillDo(qid) then mine[#mine + 1] = qid end
+    if d and not d[2] and (not ONLY or q[F.inst] == ONLY) and shown(qid) and QCG:CanStillDo(qid) then mine[#mine + 1] = qid end
 end
 table.sort(mine)
 LEVEL = 1; QCG:Resync(); runTimers()
+if os.getenv("FROM") then
+    local was = dofile(os.getenv("FROM"))
+    LOG, READY, FLAGGED, BAGS, here = was.log, was.ready, was.flagged, was.bags, was.here
+    xp, seconds, quests = was.xp, was.seconds, was.quests
+    toLevel(was.level); fire("QUEST_LOG_UPDATE"); runTimers()
+end
 local last, at, idle, seen = nil, 0, 0, {}
 while steps < 20000 do
     QCG:CheckLeg(); runTimers()
@@ -127,7 +181,8 @@ while steps < 20000 do
         end
         last, at = key, quests
     end
-    local x = QCG:GuideSteps()[1]
+    local x = QCG:OpenSteps()[1]
+    if ONLY and not key and #QCG:GuideSteps() == 0 then break end
     if x then act(x); idle = 0
     elseif not key then
         if mode == "level" then io.write("no more legs at level ", LEVEL, ": ", tostring(QCG:LegState()), "\n"); break end
@@ -155,4 +210,4 @@ local most = 0
 for _, n in pairs(seen) do most = math.max(most, n) end
 io.write(("%s %s: level %d, %d legs (one of them %d times), %d steps, %d of them rares and places, %d quests, %.0f hours, %d failed\n"):format(mode, side, LEVEL, legs, most, steps, errands, quests, seconds / 3600, failed))
 os.exit(failed == 0 and 0 or 1)
-]==]))(mode, side)
+]==]))(mode, side, assert(loadstring("return " .. race[2]))())

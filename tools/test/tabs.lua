@@ -97,8 +97,8 @@ is(db.guide or db.guideZone or db.guideMode, nil, "nothing left"); is(#QCG:Guide
 assert(TheQuestPodGuide:IsShown(), "the window closed with the last guide")
 QCG:StartGuide("complete", "m1423"); runTimers(); is(names(), "cm1423*", "a new one")
 
--- What is in your log for another zone's guide and is handed in beside the step you are on: in the zone of the guide it
--- is a step too, on a trip elsewhere it isn't.
+-- What is in your log for another zone's guide and is handed in beside the step you are on is a step too, in the zone of the
+-- guide and on a trip elsewhere.
 local prepare, seen = QCG.AuctionStep, { home = 0, trip = 0 }
 QCG.AuctionStep = nil
 for i = 1, #many do
@@ -124,7 +124,7 @@ for i = 1, #many do
         for _, list in ipairs({ QCG:CurrentStop().steps, QCG:CurrentStop().after or {} }) do
             for _, y in ipairs(list) do found = found or y.qid == other end
         end
-        if not home then is(found, false, key .. ": a hand-in of another guide, " .. QCG:Name(other)) end
+        is(found, true, key .. ": what is ready to hand in where you are going, " .. QCG:Name(other))
         seen[home and "home" or "trip"] = seen[home and "home" or "trip"] + 1
         LOG, READY = {}, {}
         QCG:Resync(); fire("QUEST_LOG_UPDATE"); runTimers()

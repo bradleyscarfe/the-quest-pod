@@ -21,9 +21,10 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   1. The kind of guide:
      - Completionist: zone by zone, every quest, no breadcrumb skipped. The one described below.
      - Dungeon quests: every quest of the dungeons you choose, with the chains that unlock them wherever those are, breadcrumbs
-       included. Other quests only where the guide goes anyway: done within 250 yards of there, given and handed in within 1,000.
-       A dungeon waits until you are the level for its quests. Until then the guide does what comes before them, and then the
-       zones that give the most XP per hour, as the levelling guide picks them.
+       included. Those are the route, from the first step to the dungeon itself, also the ones you are a level short of: the
+       guide goes for each as soon as it opens. Their XP is added up ahead, and other quests only fill in what is missing for
+       the level, near you or where the chains go. What is done within 250 yards of there joins too.
+       You go into a dungeon at the level all of its quests can be done, with every one that is given outside in your log.
        A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
      - Levelling: quests only, picked for XP per hour, the way there counted in. It leaves out what isn't worth its
        time: far trips for one quest, long chains, mobs well above you. When another zone is clearly better it finishes
@@ -63,6 +64,13 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   kill, loot or gather for at the same time share a step. Those whose mobs are along the way to
   the next person are a step beside that one, "On the way" or "While you're here"; what isn't
   finished by the time the route leaves those mobs becomes a step of its own.
+- An objective says what is really done, by the game's own words for it or the quest's: "Kill", "Talk to", "Learn cooking from",
+  "Tame". What the addon doesn't know is in the game's words, and comes before the hand-in all the same.
+- Before a trip to another zone the guide takes the quests near you that send you there, and what you can hand in there goes along.
+- Hand in a quest before its turn and only its own steps go; the rest stays in the order it was in.
+- Five seconds after the mouse has left the guide it fades, but for the current step with what is on the way, and the items to
+  use. It is back under the mouse. It starts two thirds across the screen; drag it anywhere, and `/quest place` puts it back.
+- While the guide is open the game's quest tracker is hidden and new quests aren't tracked. Close it and both are as they were.
 - The world map and the minimap show the current step, with what is on the way or to do while you're there, and
   nothing of the steps after it: the area to search in see-through gold, with the guide's icon in a gold circle, or only the
   circle where one person, mob or object is. The circle is where the game itself has the quest. What is on the way has a dark
@@ -122,8 +130,8 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   objectives at the same camp. A step goes once everything in it is done.
 - Clean up: quest items still in your bags that no quest needs any more are listed
   to destroy. Click one to destroy it, a stack for each click. Only true quest items, never gear or trade goods.
-- A compass at the top of the screen points to the current step, with its distance; its card turns with
-  you, so straight ahead is up. To an area it points to the nearest side of it, and inside the area the
+- A compass, a third across the screen, points to the current step, with its distance, and with the name and portrait of who
+  to talk to; its card turns with you, so straight ahead is up. To an area it points to the nearest side of it, and inside the area the
   maps show it becomes a radar. What the step is after that comes near you is listed under it with its
   portrait and how near it is: anything with a nameplate, what you target or point at, things you can interact with, and
   rares the game marks on the minimap. It finds mobs by their nameplates, so it keeps enemy
@@ -136,9 +144,8 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
 - Click a line that names an NPC or mobs to target the nearest of them. On a later step, with
   nobody near, the compass points there instead. Right-click a line to point the compass there.
   In combat the game doesn't allow targeting from the lines.
-- Buttons at the end of the guide use the step's quest items, and items that start a
-  quest. When the guide is longer than its window they stay at the bottom while the rest scrolls. In combat they work but can't change, so the bar and the window's size catch up when
-  the fight is over.
+- Buttons at the top of the guide use the step's quest items, and items that start a quest. They stay there while the steps
+  scroll. In combat they work but can't change, so the bar and the window's size catch up when the fight is over.
 - Travel is a step too: where a flight, boat, zeppelin or the tram beats walking,
   the guide adds it, from the flight point nearest you to the one nearest the next
   stop, using only flight paths you know. The compass points at the flight
@@ -190,7 +197,7 @@ and `ThePodOptions` for the settings and the quest list, and `THEME=light` befor
 `tools/test/formula.lua` checks the route of every guide against the rules above, `tools/test/zones.lua` plays every
 guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60 (on the XP of their quests alone, with no dungeon quest lost),
 `tools/test/whole.lua` one character through the whole game, `tools/test/tabs.lua` opens, changes between and closes several guides, `tools/test/flights.lua` tries which flight paths you know, and `tools/test/talk.lua` tries the automation with quest
-givers and flight masters, and `tools/test/first.lua` every breadcrumb and every item a quest needs first; how to run each is at its top.
+givers and flight masters, `tools/test/window.lua` tries where the windows are, the fading, the item buttons and the game's tracker, `tools/test/order.lua` what happens when you don't keep to the guide, and `tools/test/first.lua` every breadcrumb and every item a quest needs first; how to run each is at its top.
 
 ## Licence
 

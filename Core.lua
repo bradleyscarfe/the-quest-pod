@@ -111,7 +111,7 @@ local logComplete = {} -- questID -> true when its objectives are done
 local statusCache = {} -- questID -> status
 local reasonCache = {} -- questID -> reason text or false
 local forget           -- further down: empties what is worked out from all this
-local aside = { status = {}, reason = {} } -- the same for another kind of guide (AsMode)
+local caches = {} -- both, for every kind of guide and level that was asked about: see AsMode and TakeLevel
 local player = {}
 local skillRanks = {}  -- skill line -> rank (0 = not learned)
 local activeHolidays = 0
@@ -311,6 +311,18 @@ function QCG:ItemCount(id)
     return get and get(id) or 0
 end
 function QCG:NpcName(id) return (Npcs[id] and Npcs[id][1]) or ("NPC " .. id) end
+-- The number of the NPC with a name, for where the data has only that; the lowest when several have it, false when none has.
+local numbers = {}
+function QCG:NpcNumber(name)
+    if numbers[name] == nil then
+        local found = false
+        for id, npc in pairs(Npcs) do
+            if npc[1] == name and (not found or id < found) then found = id end
+        end
+        numbers[name] = found
+    end
+    return numbers[name]
+end
 function QCG:ObjectName(id) return (Objects[id] and Objects[id][1]) or ("Object " .. id) end
 
 -- The name of a quest's zone value: an AreaID, or a negative QuestSort category.
@@ -1173,25 +1185,55 @@ end
 
 local pending, logChanged = false, false
 QCG.changes = 0 -- goes up whenever something changed that a quest's status depends on
+local asLevel, ownLevel -- the level you are taken to be, when that isn't your own (see TakeLevel), and your own meanwhile
+-- The answers for the kind of guide and the level that hold now: each has its own, so that going from one to another
+-- and back costs nothing.
+local function pickCache()
+    local key = (QCG.db and QCG.db.guideMode or "complete") .. (asLevel or "")
+    local c = caches[key]
+    if not c then
+        c = { status = {}, reason = {} }
+        caches[key] = c
+    end
+    statusCache, reasonCache = c.status, c.reason
+end
 function forget()
     QCG.changes = QCG.changes + 1
-    wipe(statusCache)
     wipe(canDo)
-    wipe(reasonCache)
-    wipe(aside.status)
-    wipe(aside.reason)
+    for _, c in pairs(caches) do wipe(c.status); wipe(c.reason) end
+    pickCache()
 end
 
 -- Runs a function as if you had another kind of guide, to see what that would be like (Setup.lua). Returns what it does.
 function QCG:AsMode(mode, fn)
     local db = self.db
-    local was, status, reason = db.guideMode, statusCache, reasonCache
+    local was = db.guideMode
     if mode == "complete" then mode = nil end
     if mode == was then return fn() end
-    if aside.mode ~= mode then aside.mode = mode; wipe(aside.status); wipe(aside.reason) end
-    db.guideMode, statusCache, reasonCache = mode, aside.status, aside.reason
+    db.guideMode = mode
+    pickCache()
     local ok, a, b, c = pcall(fn)
-    db.guideMode, statusCache, reasonCache = was, status, reason
+    db.guideMode = was
+    pickCache()
+    if not ok then error(a, 0) end
+    return a, b, c
+end
+
+-- From now on every quest's status is as if you were of a level; nil: your own again. For a guide that plans ahead
+-- (BuildGuide), which sees to it that your own is back before anything else runs.
+function QCG:TakeLevel(level)
+    if level == asLevel then return end
+    ownLevel = asLevel and ownLevel or player.level
+    asLevel = level
+    player.level = level or ownLevel
+    pickCache()
+end
+-- Runs a function so. Returns what it does.
+function QCG:AsLevel(level, fn)
+    local was = asLevel
+    self:TakeLevel(level)
+    local ok, a, b, c = pcall(fn)
+    self:TakeLevel(was)
     if not ok then error(a, 0) end
     return a, b, c
 end
@@ -1375,6 +1417,8 @@ SlashCmdList.THEQUESTPOD = function(msg)
         if QCG.ToggleOptions then QCG:ToggleOptions() end
     elseif msg == "compass" or msg == "arrow" then
         QCG:ToggleCompass()
+    elseif msg == "place" then
+        if QCG.PlaceGuide then QCG:PlaceGuide() end
     elseif msg == "area" then
         QCG.db.areas = not QCG.db.areas
         print("|cffffd100The Quest Pod|r current step on the maps " .. (QCG.db.areas and "on" or "off"))
@@ -1397,7 +1441,7 @@ SlashCmdList.THEQUESTPOD = function(msg)
         QCG:Resync()
         print("|cffffd100The Quest Pod|r completed quests read again")
     elseif msg == "help" then
-        print("|cffffd100The Quest Pod|r /quest: set up a guide. /quest guide: open the guide. /quest quests: look at all quests. /quest options: the settings. /quest map: map pins on or off. /quest compass: the compass and radar on or off. /quest area: the current step on the maps on or off. /quest sync: read completed quests again.")
+        print("|cffffd100The Quest Pod|r /quest: set up a guide. /quest guide: open the guide. /quest place: put the guide back in its place on the screen. /quest quests: look at all quests. /quest options: the settings. /quest map: map pins on or off. /quest compass: the compass and radar on or off. /quest area: the current step on the maps on or off. /quest sync: read completed quests again.")
     elseif QCG.ToggleSetup then
         QCG:ToggleSetup()
     end
