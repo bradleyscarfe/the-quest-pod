@@ -16,6 +16,16 @@
 - Dark or light: under General in that menu, now for all of the addons at once. Light stays on if you had it on. There is also a switch for the animations.
 - Guide setup: it opens from the Guide page of the settings, instead of from a button beside the X.
 
+### Playtest changes (Dec 28, third patch)
+
+- Clean up: a button with a mop, first in the row under the guide's tabs, opens a window with the quests in your log that no open guide needs, and the old quest items in your bags. Grey quests and all of the items are ticked, the rest isn't. Nothing goes until you press the red button, which says what the next press does: the ticked quests are abandoned together, then each press destroys one item.
+- Compass: the distance is centred under the dial, and portraits are left of the names again. The right side stays at one third across the screen.
+- Compass, when you are there: at a step in one place the compass no longer hides, but shows the icon of what to do, with "Here" for the distance, until that is done. In an area you still get the radar.
+- Compass: the name and portrait of who to talk to stay as long as that is the step, also when you stand beside them.
+- Shopping list: it stays, first in the guide, while the step is to buy what is on it. Otherwise it is under the current step and fades with the later steps.
+- Fix: the dungeon guide could go into a dungeon without a quest whose chain leads through another dungeon, such as Razorfen Downs before Maraudon. It now goes to the other one first, and takes the route's quests for that one before going in there too.
+- Fix: the dungeon guide could stop without a step a level short of a dungeon, such as Blackrock Spire at level 57. Quests in another dungeon that you are up to are now steps of the way, and experience you can't get yet no longer counts as if you had it.
+
 ### Playtest changes (Dec 28, second patch)
 
 - Dungeon guide, the route: it is now built around the quests of the next dungeon and the chains that lead to them, from the first step on. The guide shows the whole way there, also the quests you are still a level or two short of. The moment one of them opens, the guide goes for it instead of finishing the zone you are in.

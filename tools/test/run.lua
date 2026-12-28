@@ -1083,9 +1083,9 @@ do
     UNITS.nameplate1 = { guid = "Creature-0-1-2-3-" .. mob .. "-0000AAAA" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     assert(look() == "compass", "no compass on the way to the area")
-    local _, rows, hud, compass, radar = QCG.CompassForTest()
+    local _, rows, hud, compass, radar, under = QCG.CompassForTest()
     assert(CVARS.nameplateShowAll == "1" and CVARS.nameplateMaxDistance == "60", "nameplates aren't on, or not as far as they go")
-    assert(hud.shown and compass.shown and not radar.shown and compass.label.text:GetText():find("^%d+ yd$") and #rows == 0)
+    assert(hud.shown and compass.shown and not radar.shown and under.label.text:GetText():find("^%d+ yd$") and #rows == 0)
     here = { spotNow.map, spotNow.x, spotNow.y }
     assert(look() == "radar" and radar.shown and not compass.shown, "no radar inside the area")
     assert(#rows == 1 and rows[1].label.text:GetText() == QCG:NpcName(mob) .. ", within 60 yd" and rows[1].portrait.shown and PORTRAITS == 1, "the mob beside you isn't listed")

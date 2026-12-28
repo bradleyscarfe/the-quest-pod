@@ -1077,8 +1077,8 @@ order, think = time to work on the route for longer: { rounds = how often to try
 to call all the while, which lets the game go on }, levelYards = see levelYards,
 order = the steps of a route as savedRoute has them: those keep their order and only what is new is put among them;
 ahead = for a guide that reckons with the levels you will have, of a dungeon: { gain = what a step gives, needs = what you
-have to have got by then, both in experience, core = whether it is one of what the guide is for, last = whether it has to
-wait for all of those } }.
+have to have got by then (inside: the other dungeon it is done in), both in experience, core = whether it is one of what the
+guide is for, last = what you have to have got before you go into the guide's own dungeon } }.
 Returns the steps, and whether `order` had some of them. ]]--
 function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     local byQuest, inPlan = {}, {}
@@ -1175,10 +1175,10 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
             return list
         end
     end
-    local first, inside = {}, {} -- what comes before a dungeon, and what is in it: see below
+    local first, inside = {}, {} -- [dungeon] = the steps that come before it, and those in it; [step] = of which: see below
     local preds = once(function(x)
         local q, out = byQuest[x.qid], {}
-        if inside[x] then for _, y in ipairs(first) do out[#out + 1] = y end end
+        for _, y in ipairs(first[inside[x] or 0] or {}) do out[#out + 1] = y end
         if x.fetch then return out end
         if x.kind == "accept" then
             out[#out + 1] = q.fetch
@@ -1201,7 +1201,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     end)
     local succs = once(function(x)
         local q, out = byQuest[x.qid], {}
-        if first[x] then for _, y in ipairs(inside) do out[#out + 1] = y end end
+        for area in pairs(first[x] or {}) do for _, y in ipairs(inside[area]) do out[#out + 1] = y end end
         if x.kind == "accept" then
             for _, y in ipairs(q.dos) do out[#out + 1] = y end
             out[#out + 1] = q.turnin
@@ -1268,29 +1268,50 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     end
 
     -- Every quest of a dungeon that is given outside it is taken before anything in it is done: but not one that is only
-    -- given for what was done in there.
+    -- given for what was done in there. So it is for the guide's own, and for each other one that a chain goes through. For
+    -- those, what is only given for something done in any dungeon isn't waited for: two could wait for each other.
     if ahead then
-        local function isInside(x) local sp = placesOf(x)[1]; return sp and sp.inside or false end
-        local later = {}
-        local function givenLater(qid)
-            if later[qid] == nil then
-                later[qid] = false
+        local function whichOf(x) local sp = not x.done and placesOf(x)[1]; return sp and sp.inside or nil end
+        local later = {} -- [dungeon, or true for any] = { [quest] = whether it is given for something done in there }
+        local function givenLater(qid, area)
+            later[area] = later[area] or {}
+            local known = later[area]
+            if known[qid] == nil then
+                known[qid] = false
+                local function isIn(x) local at = whichOf(x); return at ~= nil and (area == true or at == area) end
                 for _, p in ipairs(deps[qid] or {}) do
                     local q = byQuest[p]
-                    for _, x in ipairs(q and { q.accept, q.turnin, unpack(q.dos) } or {}) do later[qid] = later[qid] or not x.done and isInside(x) or false end
-                    later[qid] = later[qid] or q ~= nil and givenLater(p)
+                    for _, x in ipairs(q and { q.accept, q.turnin, unpack(q.dos) } or {}) do known[qid] = known[qid] or isIn(x) end
+                    known[qid] = known[qid] or q ~= nil and givenLater(p, area)
                 end
                 for _, p in ipairs(deps.taken[qid] or {}) do
                     local q = byQuest[p]
-                    later[qid] = later[qid] or q ~= nil and (not q.accept.done and isInside(q.accept) or givenLater(p))
+                    known[qid] = known[qid] or q ~= nil and (isIn(q.accept) or givenLater(p, area))
                 end
             end
-            return later[qid]
+            return known[qid]
         end
-        for _, x in ipairs(all) do if isInside(x) then inside[x], inside[#inside + 1] = true, x end end
+        for _, x in ipairs(all) do
+            local area = whichOf(x)
+            if area then
+                inside[x], inside[area] = area, inside[area] or {}
+                table.insert(inside[area], x)
+            end
+        end
         for _, qid in ipairs(plan) do
-            local x = byQuest[qid].accept
-            if inGroup[qid] and not x.done and not inside[x] and not givenLater(qid) then first[x], first[#first + 1] = true, x end
+            local q, of = byQuest[qid], {}
+            local x = q.accept
+            if not x.done and not inside[x] then
+                if inGroup[qid] then of[o.dungeon] = true end
+                for _, y in ipairs({ q.turnin, unpack(q.dos) }) do if inside[y] then of[inside[y]] = true end end
+                for area in pairs(of) do
+                    if inside[area] and not givenLater(qid, area == o.dungeon and area or true) then
+                        first[x], first[area] = first[x] or {}, first[area] or {}
+                        first[x][area] = true
+                        table.insert(first[area], x)
+                    end
+                end
+            end
         end
     end
 
@@ -1448,7 +1469,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
     end
     local function weigh(x)
         levels[x], x.core, within[x] = countsAs(x), nil, o.home == true and isHome(x) or nil
-        if ahead then x.core, gains[x], needs[x] = ahead.core(x), ahead.gain(x), inside[x] and ahead.last or ahead.needs(x) end
+        if ahead then x.core, gains[x], needs[x] = ahead.core(x), ahead.gain(x), inside[x] == o.dungeon and ahead.last or ahead.needs(x, inside[x]) end
     end
     local function insert(x)
         if x.done or index[x] then return end
@@ -2133,7 +2154,7 @@ end
 
 ---------------------------------------------------------------------- window
 local frame, pane, view, scrollBar, tabRow, sub, bar, card, skipButton
-local headButtons -- beside how much is done, right to left: re-plan, skip and the options
+local headButtons -- beside how much is done, right to left: re-plan, skip, the options and cleaning up
 local offset = 0 -- rows scrolled past
 
 
@@ -2813,13 +2834,13 @@ function QCG:GuideSteps()
 end
 
 -- Those you can go on with. On the way to a dungeon the route has what comes later too: quests you are too low for yet,
--- what follows on them, and all that is done in the dungeon.
+-- what follows on them, and all that is done in the dungeon, or in another one that you aren't up to.
 function QCG:OpenSteps()
     local steps = self:GuideSteps()
     if not (self.TooLowFor and self.db.guideZone and self:TooLowFor(self.db.guideZone)) then return steps end
     local out, shut = {}, {}
     for _, x in ipairs(steps) do
-        local later = shut[x.qid] or x.spot and x.spot.inside and true or false
+        local later = shut[x.qid] or x.spot and x.spot.inside and self:TooLowInside(x.spot.inside) or false
         if not later and x.kind == "accept" then
             local status = self:Status(x.qid)
             later = status == "lowlevel"
@@ -3047,7 +3068,7 @@ local function drawHeader()
     if levelling or goal then -- it takes what is worth it now, so there is nothing to count up to
         local quests, n = {}, 0
         for _, x in ipairs(QCG:GuideSteps()) do
-            if goal and x.spot and x.spot.inside then break end -- what is done in the dungeon doesn't get you there
+            if goal and x.spot and x.spot.inside == goal.area then break end -- what is done in the dungeon doesn't get you there
             if not quests[x.qid] and (not goal or x.kind == "turnin") then quests[x.qid], n = true, n + 1 end
         end
         local count = n .. " " .. (n == 1 and "quest" or "quests")
@@ -3183,6 +3204,21 @@ function QCG:StepPerson()
         if self.Npcs[id] and self:NpcName(id) == name then return name, id end
     end
     return name, not among and self:NpcNumber(name) or nil
+end
+
+-- What there is to do once you are where the current step is done, for the compass: the icon of its next line. Nil when that
+-- is mobs to kill, which the radar is for.
+function QCG:StepIcon()
+    local x = self:CurrentStep()
+    if not x then return end
+    local legs, flying = self:TravelNow()
+    if legs[1] and not flying and legs[1].how ~= "Walk" then return legs[1].how:lower() end
+    if x.spot.inside then return "goto" end -- the way in
+    if x.kind == "turnin" or x.kind == "accept" and (not x.starter or inBags(x)) then return x.kind end
+    local target = x.target or x.starter
+    local h = target and howFor(x, target)
+    if h and h.kind == "foe" then return end
+    return h and h.icon or "explore"
 end
 
 -- Later objectives whose mobs you are among are done with the step you're on, for as long as you are
@@ -3423,6 +3459,7 @@ function QCG:UpdateGuideTarget()
         cur.step = key
     end
     cur.person, cur.npc = self:StepPerson()
+    cur.icon = self:StepIcon()
 end
 
 ---------------------------------------------------------------------- prep
@@ -3475,11 +3512,31 @@ function QCG:PrepItems(steps)
 end
 
 ---------------------------------------------------------------------- clean-up
+-- The quests your open guides are for: what the route of the one you are on still has, and of the others their own quests
+-- and what was on their route when you left them.
+function QCG:NeededQuests()
+    local out, tabs, now = {}, self:OpenGuides()
+    for i, tab in ipairs(tabs) do
+        if i == now then
+            for _, x in ipairs(self:GuideSteps()) do out[x.qid] = true end
+        elseif tab.key then
+            for _, entry in ipairs(savedRoute(tab.key).order or {}) do
+                local qid = not entry:find("^do%l") and tonumber(entry:match("^%l+(%d+):")) -- not a place or a rare
+                if qid then out[qid] = true end
+            end
+            local group = not self:IsForXP(tab.key) and self:GuideGroup(tab.key)
+            for _, qid in ipairs(group and group.quests or {}) do out[qid] = true end
+        end
+    end
+    return out
+end
+
 -- Quest items in your bags that nothing needs any more: every quest that uses them is done, closed or
 -- not for this character, and none of them can be done again. Only true quest items, never gear or goods.
+-- `all`: also those of a quest you gave up, unless it is in an open guide or the item is what it starts from.
 local usersOf -- quest item -> the quests that use it, built once
 local SPENT = { done = true, missed = true, other = true, unavailable = true }
-function QCG:LeftoverItems()
+function QCG:LeftoverItems(all)
     if not usersOf then
         usersOf = {}
         for qid, q in pairs(self.Quests) do
@@ -3491,17 +3548,26 @@ function QCG:LeftoverItems()
             end
         end
     end
-    local out = {}
+    local out, needed = {}, nil
     for id, quests in pairs(usersOf) do
         local count = self:ItemCount(id)
         if count > 0 then
-            local finished, keep
+            local finished, dropped, keep
             for _, qid in ipairs(quests) do
                 local s = self:Status(qid)
                 if s == "done" then finished = finished or qid end
-                if not SPENT[s] or self:IsInLog(qid) or self:IsRepeatable(qid) then keep = true; break end
+                if all and self:IsGivenUp(qid) then
+                    needed, dropped = needed or self:NeededQuests(), dropped or qid
+                    keep = needed[qid]
+                    for _, start in ipairs(self.Quests[qid][F.st_item] or {}) do keep = keep or start == id end
+                elseif not SPENT[s] or self:IsInLog(qid) or self:IsFailed(qid) or self:IsRepeatable(qid) then
+                    keep = true
+                end
+                if keep then break end
             end
-            if finished and not keep then out[#out + 1] = { destroy = id, count = count, qid = finished } end
+            if (finished or dropped) and not keep then
+                out[#out + 1] = { destroy = id, count = count, qid = finished or dropped, dropped = not finished }
+            end
         end
     end
     table.sort(out, function(a, b) return a.destroy < b.destroy end)
@@ -3510,27 +3576,28 @@ end
 
 -- Destroys one stack of a leftover quest item. The game allows one for each click, and only from the
 -- click itself, so nothing here waits or asks. Checked again first: it must still be a leftover, and
--- what is on the cursor must be that item. Returns whether it went, and what to say if not.
+-- what is on the cursor must be that item. Returns whether it went, and what to say if not, or how many stacks are left.
 function QCG:DestroyLeftover(id)
     if InCombatLockdown() then return false, "not in combat" end
     if GetCursorInfo() or (SpellIsTargeting and SpellIsTargeting()) then return false, "put down what's on your cursor first" end
     local still
-    for _, e in ipairs(self:LeftoverItems()) do still = still or e.destroy == id end
+    for _, e in ipairs(self:LeftoverItems(true)) do still = still or e.destroy == id end
     if not still then return false, "a quest needs it, or it's gone" end
+    local stacks = {}
     for bag = 0, 5 do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID == id and not info.isLocked then
-                C_Container.PickupContainerItem(bag, slot)
-                local kind, held = GetCursorInfo()
-                if kind == "item" and held == id then DeleteCursorItem() end
-                if not GetCursorInfo() then return kind == "item" and held == id, "the game didn't let go of it" end
-                ClearCursor() -- refused: back in the bag
-                return false, "the game won't let it be destroyed"
-            end
+            if info and info.itemID == id and not info.isLocked then stacks[#stacks + 1] = { bag, slot } end
         end
     end
-    return false, "it isn't in your bags"
+    if #stacks == 0 then return false, "it isn't in your bags" end
+    C_Container.PickupContainerItem(stacks[1][1], stacks[1][2])
+    local kind, held = GetCursorInfo()
+    local right = kind == "item" and held == id
+    if right then DeleteCursorItem() end
+    if not GetCursorInfo() then return right, right and #stacks - 1 or "the game didn't let go of it" end
+    ClearCursor() -- refused: back in the bag
+    return false, "the game won't let it be destroyed"
 end
 
 -- The NPCs or mobs an objective is done with, nearest first: whom its line targets.
@@ -3773,10 +3840,23 @@ end
 local PREP_LINES = 4
 local prepOpen, skippedOpen = false, false
 
--- What the window shows, as sections: what to buy first, the step you're on (a trip is a step of its
--- own), quest items to destroy, then the steps after that in order.
+-- Whether the step you're on is to buy something of the shopping list: at the auction house, or from who sells it.
+local function isBuying(stop, prep)
+    for _, x in ipairs(stop and stop.steps or {}) do
+        if x.errand == "auction" then return true end
+        local item = not x.optional and x.target and x.target.item
+        for _, e in ipairs(item and not QCG:StepDone(x) and howFor(x, x.target).icon == "buy" and prep or {}) do
+            if e.prep == item then return true end
+        end
+    end
+    return false
+end
+
+-- What the window shows, as sections: the step you're on (a trip is a step of its own), what to buy, quest items to
+-- destroy, then the steps after that in order. While buying is what you're on, what to buy is the first and stays with it
+-- when the window fades.
 local function sections(steps, stop)
-    local out = {}
+    local out, list = {}, nil
     local prep = QCG:PrepItems(steps)
     if #prep > 0 then
         local lines = {}
@@ -3789,7 +3869,7 @@ local function sections(steps, stop)
             lines[i] = { icon = "buy", text = "Buy " .. painted("item", QCG:ItemName(e.prep)) .. (count and " " .. count or ""), prep = e,
                 note = e.vendor and "Sold by " .. QCG:NpcName(e.vendor) or nil, names = e.vendor and { QCG:NpcName(e.vendor) } or nil }
         end
-        out[#out + 1] = { title = "Buy before you start", lines = lines }
+        list = { title = "Buy before you start", lines = lines }
     end
     local function trip(legs, flying, current)
         out[#out + 1] = { title = "Travel to " .. legs[#legs].to.name, current = current, lines = rideLines(legs, flying) }
@@ -3819,6 +3899,12 @@ local function sections(steps, stop)
     local legs, flying = QCG:TravelNow()
     if stop and #legs > 0 then trip(legs, flying, true) end
     if stop then place(stop, #legs == 0) end
+    if list then
+        list.stays = #legs == 0 and isBuying(stop, prep)
+        local at = 1
+        for i, s in ipairs(list.stays and {} or out) do if s.current then at = i + 1 end end
+        table.insert(out, at, list)
+    end
     local lines = {}
     for i, e in ipairs(QCG:LeftoverItems()) do
         lines[i] = { icon = "destroy", text = "Destroy " .. painted("item", QCG:ItemName(e.destroy)) .. (e.count > 1 and " x" .. e.count or ""),
@@ -4196,7 +4282,7 @@ local function draw()
         shown[#shown + 1] = f
         y = y + entry.height
         -- What you are on now stays when the window fades: its lines as they are, its titles as a label.
-        local stays = entry.section.current or false
+        local stays = entry.section.current or entry.section.stays or false
         if entry.title then
             f.pill:SetText(bare(entry.title))
             f.pill:SetShown(stays and entry.title ~= "" and y <= room)
@@ -4235,7 +4321,7 @@ do
             return show(1)
         end
         local stays = false -- without anything to stay it doesn't fade
-        for _, entry in ipairs(drawn) do stays = stays or entry.section.current or false end
+        for _, entry in ipairs(drawn) do stays = stays or entry.section.current or entry.section.stays or false end
         local used = frame:IsMouseOver() or frame.moving or tabRow.menu and tabRow.menu:IsShown()
         idle = used and 0 or idle + elapsed
         if faded and (used or not stays) then
@@ -4434,10 +4520,14 @@ local function createFrame()
     end)
     QCG.guideSkipButton = skipButton -- for tools/test
     local options = Widget.IconButton:New(frame.header, "general", function() if QCG.ToggleOptions then QCG:ToggleOptions() end end, "Settings")
-    headButtons = { replan, skipButton, options } -- from the right
+    local cleanUp = Widget.IconButton:New(frame.header, "sort", function() if QCG.ToggleCleanUp then QCG:ToggleCleanUp() end end, function(tip)
+        tip:Title("Clean up")
+        tip:Text("Quests to abandon and old quest items to destroy.")
+    end)
+    headButtons = { replan, skipButton, options, cleanUp } -- from the right
     sub = Widget.CreateText(frame.header, nil, nil, COLORS.onSurfaceVariant)
     sub:SetPoint("LEFT", frame.header, "TOPLEFT", PAD, -(TABS + SPACE.s8 + Widget.CONTROL_HEIGHT / 2))
-    sub:SetPoint("RIGHT", options, "LEFT", -SPACE.s8, 0)
+    sub:SetPoint("RIGHT", cleanUp, "LEFT", -SPACE.s8, 0)
     bar = Widget.Bar:New(frame.header, PANE)
     bar:SetPoint("TOPLEFT", PAD, -(TABS + SPACE.s8 + Widget.CONTROL_HEIGHT + SPACE.s8))
 

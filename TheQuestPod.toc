@@ -35,6 +35,7 @@ Map.lua
 Buttons.lua
 Guide.lua
 Setup.lua
+CleanUp.lua
 Options.lua
 Automation.lua
 TheQuestPod.xml
