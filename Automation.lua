@@ -1,7 +1,8 @@
 --[[ What the addon does for you at quest givers and flight masters, each its own switch in the settings window
 (QCG.db.auto): take and hand in the quests of the guide, choose the reward, go through what people have to say, and
 fly where the guide goes. Holding Shift while you talk to someone leaves it to you.
-Nothing is taken or handed in that could cost you another quest: those stay open for you to look at. ]]--
+Nothing is taken or handed in that could cost you another quest: those stay open for you to look at.
+At the end: the game's own quest tracker makes way for the guide. ]]--
 local _, QCG = ...
 local band = bit.band
 
@@ -290,3 +291,44 @@ watch:SetScript("OnEvent", function(_, event, goesOn)
     if event == "GOSSIP_CLOSED" and not goesOn then wipe(said) end
     if talk[event] and QCG.db then look(event, TIMES) end
 end)
+
+---------------------------------------------------------------------- the game's quest tracker
+-- The guide says what to do, so while it is open the game's quest tracker is hidden and the quests you take aren't put in it.
+-- With the guide closed both are as you had them: the setting is kept in db.trackedWere until then, also through a logout,
+-- for each character when the game does so too.
+local TRACK = "autoQuestWatch"
+local hiding = false
+function QCG:TendTracker()
+    local db, tracker = self.db, ObjectiveTrackerFrame
+    if not db then return end
+    local open = self:GuideShown()
+    local now = C_CVar and C_CVar.GetCVar(TRACK)
+    if now and not InCombatLockdown() then
+        local whose = C_CVar.GetCVarInfo and select(4, C_CVar.GetCVarInfo(TRACK)) and UnitGUID("player") or "all"
+        db.trackedWere = db.trackedWere or {}
+        local was = db.trackedWere[whose]
+        if open then
+            db.trackedWere[whose] = was or now
+            C_CVar.SetCVar(TRACK, "0")
+        elseif was then
+            C_CVar.SetCVar(TRACK, was)
+            db.trackedWere[whose] = nil
+        end
+    end
+    -- The game shows it again at every change to a quest. A state driver keeps it hidden, and may do that in a fight too, but
+    -- not start or end in one; until then, and until the driver has looked, it can't be seen.
+    if not tracker then return end
+    tracker:SetAlpha(open and 0 or 1)
+    if hiding == open or InCombatLockdown() or not RegisterStateDriver then return end
+    hiding = open
+    if open then
+        RegisterStateDriver(tracker, "visibility", "hide")
+    else
+        RegisterStateDriver(tracker, "visibility", "show")
+        UnregisterStateDriver(tracker, "visibility")
+    end
+end
+
+local fights = CreateFrame("Frame")
+fights:RegisterEvent("PLAYER_REGEN_ENABLED")
+fights:SetScript("OnEvent", function() if hiding ~= QCG:GuideShown() then QCG:TendTracker() end end)

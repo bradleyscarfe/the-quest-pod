@@ -16,6 +16,24 @@
 - Dark or light: under General in that menu, now for all of the addons at once. Light stays on if you had it on. There is also a switch for the animations.
 - Guide setup: it opens from the Guide page of the settings, instead of from a button beside the X.
 
+### Playtest changes (Dec 28, second patch)
+
+- Dungeon guide, the route: it is now built around the quests of the next dungeon and the chains that lead to them, from the first step on. The guide shows the whole way there, also the quests you are still a level or two short of. The moment one of them opens, the guide goes for it instead of finishing the zone you are in.
+- Dungeon guide, experience: the experience of those chains is added up ahead, level by level. Other quests only fill in what is missing, and only ones near where you are or where the chains take you. The guide reckons again when you level up, or when you have less than was planned.
+- Dungeon guide, going in: no step takes you into a dungeon until every quest for it that is given outside is in your log. When one of its quests asks for a higher level than the dungeon, you go in at that level. The dungeon list in the guide setup shows that level.
+- Dungeon guide, header: "30 quests to level 14 for Ragefire Chasm" now only counts the quests you need for that.
+- Trips to another zone, in all guides: before you go, the guide first takes the quests near you that send you there. What you can hand in there goes along.
+- "On the way" and "While you're here", in all guides: only what really is near the current step or the way to the next one. In the dungeon and levelling guides an item that starts a quest is left out when nothing else is near it, unless a dungeon's chain needs it. In the completionist guide it is a step of its own.
+- Fix: the guide could say "Turn in" for a quest whose objective it never showed. The objective now always comes first. When the addon doesn't know where that is, the step has what the game says is left to do.
+- Fix: handing in a quest before the guide got there made it drop the steps before it. Now only that quest's own steps go, and the rest stays in its order.
+- Fix: objectives that aren't kills said "Kill". The words now go by what the game or the quest says, and whose side they are on: "Talk to", "Learn cooking from", "Free", "Tame", "Heal", "Use the salve on", with the icon to match. Talking to somebody no longer shows them as a mob to kill.
+- Fix: mobs stayed on the radar, in its list and on the maps after nothing needed them any more. A mob that only counts as one of the "others" of a line isn't listed. In a fight the next mob of the same kind takes an empty place, and every mob has its distance, "within 100 yd" when the game says no more than that.
+- Fades: five seconds after your mouse leaves the guide, only the current step, what is on the way or to do while you're here, and their headings stay on the screen. Move the mouse over it and the rest is back.
+- Items to use: they are now at the top of the guide, above the steps, in every guide. They stay when the guide fades, don't move when you scroll, and in a fight they stay as they are until it is over.
+- Compass: when the step is to talk to somebody, their name and portrait are under the distance.
+- Places: the guide's left side is now two thirds across the screen and its steps begin a third of the way down. The compass and the radar are at one third across, a third down, with everything under them lined up on the right. If you moved the guide, it stays where you put it; `/quest place` puts it at the new place.
+- The game's quest tracker is hidden while the guide is open, and new quests aren't added to it. Close the guide and both are as you had them.
+
 ### Playtest changes (Dec 28)
 
 - Dungeon guide, levels: when you are too low for every dungeon you ticked, the guide no longer stops. It gives you quests until you reach the level of the next one, the level in the dungeon list of the guide setup, and then goes on there. A new character can start it at level 1.

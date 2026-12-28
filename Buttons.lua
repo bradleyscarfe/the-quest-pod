@@ -1,5 +1,5 @@
 -- The Quest Pod: what the guide can do for you with a click. A line that names an NPC or
--- mobs targets them, and a list at the bottom has the items to use for the step's quests.
+-- mobs targets them, and a list over the steps has the items to use for the step's quests.
 local _, QCG = ...
 if not QCG.UI then return end -- new files: missing until the game is restarted (Core.lua says so)
 local Widget = QCG.UI.Widget

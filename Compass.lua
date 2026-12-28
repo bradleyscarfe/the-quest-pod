@@ -1,7 +1,8 @@
---[[ The compass and the radar, at the top of the screen. The compass's hand points the way to the waypoint (Nav.lua) and
-its card turns with you, so straight ahead is up. Where you search for what the guide's step wants it becomes a radar, and
-what the step is after that shows up near you is listed under it with its portrait and about how far away it is. A rare is
-listed whatever the step is, under the compass too. Only the mobs in that list take the mouse, where a click targets them,
+--[[ The compass and the radar, a third across the screen and a third down it. The compass's hand points the way to the
+waypoint (Nav.lua) and its card turns with you, so straight ahead is up. Who the guide's step has you talk to is under it,
+with their portrait. Where you search for what the step wants it becomes a radar, and what the step is after that shows up
+near you is listed under it with its portrait and about how far away it is. A rare is listed whatever the step is, under
+the compass too. It all lines up on the right. Only the mobs in that list take the mouse, where a click targets them,
 and the radar, where a click looks for them by name. ]]--
 local ADDON, QCG = ...
 if not QCG.UI then return end -- new files: missing until the game is restarted (Core.lua says so)
@@ -24,6 +25,7 @@ local pi = math.pi
 local hud, face, compass, radar, list
 local mode -- what it is, or is fading to: "compass", "radar" or nothing
 local fight = false -- in one, with mobs in the list: they keep their places, as their buttons can't move
+local tellWho -- further down: who to talk to, under the compass
 local bearing, turned -- the way to go, from north; the needle's angle on the screen
 local swept = 0
 local rushUntil, noneUntil = 0, 0 -- after a click on the radar: it goes round faster, and says that it found nobody
@@ -46,12 +48,16 @@ local function part(level)
     return f
 end
 
--- The face is right under the top edge of the screen, with the list under it.
-local function place(y)
+-- Where the top right corner of the face goes, from the top left of the screen, with the list under it.
+local function home() return math.floor(UIParent:GetWidth() / 3 + 0.5), -math.floor(UIParent:GetHeight() / 3 + 0.5) end
+local function place(up)
+    local x, y = home()
     hud:ClearAllPoints()
-    hud:SetPoint("TOP", UIParent, "TOP", 0, y or 0)
-    face:ClearAllPoints()
-    face:SetPoint("TOP", hud, "TOP", 0, -SPACE.s12)
+    hud:SetPoint("TOPRIGHT", UIParent, "TOPLEFT", x, y + up)
+end
+local function slide(up)
+    local x, y = home()
+    Anim.Move(hud, x, y + up, FADE)
 end
 
 -- A round label, as wide as what it says.
@@ -68,7 +74,9 @@ local function newLabel(parent)
     end
     return l
 end
+QCG.NewLabel = newLabel -- for Guide.lua
 
+local newRow
 local function create()
     hud = CreateFrame("Frame", "TheQuestPodCompass", UIParent)
     hud:SetFrameStrata("LOW")
@@ -78,6 +86,7 @@ local function create()
     hud:Hide()
     face = CreateFrame("Frame", nil, hud)
     face:SetSize(SIZE, SIZE)
+    face:SetPoint("TOPRIGHT", hud)
     face:EnableMouse(false)
     place(SLIDE)
     local disc = Widget.CreateTexture(face, "BACKGROUND", 0, Widget.DISC)
@@ -89,7 +98,7 @@ local function create()
     compass.card = { picture(compass, "CompassMarks", COLORS.outlineVariant), picture(compass, "CompassLetters", COLORS.onSurface) }
     compass.needle = picture(compass, "CompassHand", COLORS.primary, "OVERLAY")
     compass.label = newLabel(compass)
-    compass.label:SetPoint("TOP", face, "BOTTOM", 0, -GAP)
+    compass.label:SetPoint("TOPRIGHT", face, "BOTTOMRIGHT", 0, -GAP)
     radar.sweep = picture(radar, "RadarSweep", Widget.WithAlpha(COLORS.primary, 0.25), "BORDER")
     radar.rings = picture(radar, "RadarRings", COLORS.outlineVariant)
     local you = Widget.CreateTexture(radar, "OVERLAY", 0, Widget.DISC) -- in the middle
@@ -97,7 +106,7 @@ local function create()
     you:SetPoint("CENTER", face)
     Widget.SetColor(you, COLORS.primary)
     radar.hint = newLabel(radar)
-    radar.hint:SetPoint("TOP", face, "BOTTOM", 0, -GAP)
+    radar.hint:SetPoint("TOPRIGHT", face, "BOTTOMRIGHT", 0, -GAP)
     radar.hint:Hide()
     local rim = part(2)
     rim:SetAlpha(1)
@@ -107,6 +116,9 @@ local function create()
     list = CreateFrame("Frame", nil, hud)
     list:SetSize(1, 1)
     list:EnableMouse(false)
+    compass.person = newRow(compass)
+    compass.person:SetPoint("TOPRIGHT", compass.label, "BOTTOMRIGHT", 0, -GAP)
+    compass.person:Hide()
     for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do hud:RegisterEvent(event) end
     hud:SetScript("OnEvent", function() place(mode and 0 or SLIDE) end)
 end
@@ -140,7 +152,10 @@ end
 -- The game doesn't tell an addon how far a mob is, only whether it is in range of an item, whether you have that
 -- item or not. So these, each with the yards it reaches, say between which two of them it is.
 local REACHES = { { 5, 8149 }, { 10, 17626, 10699 }, { 20, 10645, 21519 }, { 25, 13289 }, { 30, 17202, 835, 7734 }, { 35, 18904 }, { 40, 18640 } }
+local PLATES, REACH = { "nameplateShowEnemies", "nameplateShowAll" }, "nameplateMaxDistance"
 local BEYOND = 60 -- counts as this far when it is out of range of them all
+local SEEN = 100 -- yards: no further than this, as the game doesn't know of a mob beyond it
+local function yardsNow() return C_CVar and tonumber(C_CVar.GetCVar(REACH)) end
 local function yardsTo(unit)
     -- In a fight the game refuses the question for what you can't attack.
     if not (C_Item and C_Item.IsItemInRange) or readable(UnitCanAttack("player", unit)) ~= true then return end
@@ -174,14 +189,15 @@ local known, seen = {}, 0 -- and how many there have been
 local rows, spare = {}, {}
 local function isMob(u) return u.id:sub(1, 1) == "n" end
 local function isRare(u) return isMob(u) and QCG.Rares ~= nil and QCG.Rares[tonumber(u.id:sub(2))] ~= nil end
-local width = 0 -- of the widest
 
--- How far under the face the list starts: under what the compass says, when it is that.
-local function dropGoal() return mode == "compass" and GAP + LABEL + GAP or GAP end
+-- How far under the face the list starts: under what the compass says and who you are to talk to, when it is that.
+local function dropGoal()
+    return mode == "compass" and GAP + LABEL + GAP + (compass.person:IsShown() and ROW or 0) or GAP
+end
 local function dropTo(y)
     list.drop = y
     list:ClearAllPoints()
-    list:SetPoint("TOP", face, "BOTTOM", 0, -y)
+    list:SetPoint("TOPRIGHT", face, "BOTTOMRIGHT", 0, -y)
 end
 local function dropping(l, t) dropTo(l.dropFrom + (l.goal - l.dropFrom) * t) end
 local function hang()
@@ -200,16 +216,12 @@ end
 -- click another one than you meant to.
 local function held() return fight or QCG.OnRadarButton and QCG.OnRadarButton() or false end
 
--- Puts the rows under each other, as far open as each is, in the middle under the radar.
+-- Puts the rows under each other, as far open as each is, their portraits under the right side of the radar.
 local function arrange()
     local y = 0
-    if not held() or width == 0 then
-        width = 0
-        for _, r in ipairs(rows) do width = math.max(width, PORTRAIT + GAP + r.label:GetWidth()) end
-    end
     for _, r in ipairs(rows) do
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", list, "TOP", -width / 2, -y - r.slide)
+        r:SetPoint("TOPRIGHT", list, "TOPRIGHT", 0, -y - r.slide)
         r:SetAlpha(r.strength)
         y = y + r.tall * r.open
     end
@@ -221,7 +233,7 @@ local DRAGON = 56
 local function setRare(r, rare)
     r.tall, r.drop = rare and RARE_ROW or ROW, rare and RARE_DROP or 0
     r:SetHeight(r.tall)
-    r.ring:SetPoint("TOPLEFT", 0, -r.drop)
+    r.ring:SetPoint("TOPRIGHT", 0, -r.drop)
     if rare and not r.dragon then
         r.dragon = Widget.CreateTexture(r, "OVERLAY", 0, MEDIA .. "RareDragon")
         r.dragon:SetSize(DRAGON, DRAGON)
@@ -231,8 +243,8 @@ local function setRare(r, rare)
     Widget.SetColor(r.ring, rare and COLORS.surface or COLORS.onSurfaceVariant)
 end
 
-local function newRow()
-    local r = CreateFrame("Frame", nil, list)
+function newRow(parent)
+    local r = CreateFrame("Frame", nil, parent)
     r:SetWidth(1) -- its height is for setRare
     r:EnableMouse(false)
     r.ring = Widget.CreateTexture(r, "BACKGROUND", 0, Widget.DISC)
@@ -255,7 +267,7 @@ local function newRow()
     r.icon:SetPoint("CENTER", r.ring)
     Widget.SetColor(r.icon, COLORS.onSurfaceVariant)
     r.label = newLabel(r)
-    r.label:SetPoint("LEFT", r.ring, "RIGHT", GAP, 0)
+    r.label:SetPoint("RIGHT", r.ring, "LEFT", -GAP, 0)
     setRare(r, false)
     return r
 end
@@ -328,10 +340,13 @@ local function found(id, guid, unit, mark)
     if unit and plates[unit] then u.plate = unit end
 end
 
--- About how far away it is, as far as the game says.
+-- About how far away a mob is, as far as the game says: one with a nameplate is no further than those reach. Of a rare it
+-- is only told when it is known better than that.
 local function within(u)
-    if not u.yards or u.yards == BEYOND and not u.mark then return "" end
-    return ", within " .. math.max(5, math.ceil(math.max(u.yards, u.moved) / 5) * 5) .. " yd"
+    if not isMob(u) then return "" end
+    local yards = (u.yards ~= BEYOND or u.mark) and u.yards
+        or not u.rare and (u.plate and math.max(yardsNow() or 0, REACHES[#REACHES][1]) or SEEN)
+    return yards and ", within " .. math.max(5, math.ceil(math.max(yards, u.moved) / 5) * 5) .. " yd" or ""
 end
 
 -- Its row: the one it has, or a new one. Its portrait needs a unit; until there is one it has the guide's icon.
@@ -342,7 +357,7 @@ local function enlist(u)
         for _, other in ipairs(rows) do if not r and other.fixed and other.leaving and other.id == u.id then r = other end end
     end
     if not r then
-        r = table.remove(spare) or newRow()
+        r = table.remove(spare) or newRow(list)
         r.strength, r.open, r.from, r.leaving, r.fixed, r.slide = 0, 0, 0, true, nil, 0
         rows[#rows + 1] = r
         r:Show()
@@ -371,6 +386,23 @@ local function enlist(u)
     if r.leaving then
         r.leaving, r.from = nil, r.strength
         Anim.Tween(r, "open", Anim.MOVE, opening)
+    end
+end
+
+-- In a fight the rows and their buttons can't move: when one goes, the next of the same kind takes its place, as the button
+-- there targets those just as well. Only between two kinds a place can stay empty until the fight is over.
+local function closeUp()
+    for i, r in ipairs(rows) do
+        for j = i + 1, r.leaving and r.fixed and #rows or 0 do
+            local other = rows[j]
+            local u = not other.leaving and other.id == r.id and known[other.guid]
+            if u then
+                leave(other)
+                other.guid = nil
+                enlist(u)
+                break
+            end
+        end
     end
 end
 
@@ -405,10 +437,11 @@ local function cover(starting)
     if fight or not QCG.CoverRadar then return end
     local over = {}
     for _, r in ipairs(mode and list.drop == list.goal and rows or {}) do
-        local left, top = r:GetLeft(), r:GetTop()
-        if left and top and not r.leaving and r.open == 1 and r.slide == 0 and isMob(r) then
-            over[#over + 1] = { row = r, unit = known[r.guid] and known[r.guid].plate, name = QCG:NpcName(tonumber(r.id:sub(2))), left = left, top = top - r.drop,
-                width = PORTRAIT + GAP + r.label:GetWidth(), height = PORTRAIT }
+        local right, top = r:GetRight(), r:GetTop()
+        if right and top and not r.leaving and r.open == 1 and r.slide == 0 and isMob(r) then
+            local width = PORTRAIT + GAP + r.label:GetWidth()
+            over[#over + 1] = { row = r, unit = known[r.guid] and known[r.guid].plate, name = QCG:NpcName(tonumber(r.id:sub(2))),
+                left = right - width, top = top - r.drop, width = width, height = PORTRAIT }
         end
     end
     QCG:CoverRadar(over)
@@ -473,6 +506,7 @@ local function scan(keep)
     for i = #rows, 1, -1 do
         if not listed[rows[i].guid] then leave(rows[i]) end
     end
+    if fight then closeUp() end
     for _, u in ipairs(near) do if listed[u.guid] then enlist(u) end end
     sort(place)
     local off = C_CVar and (C_CVar.GetCVar("nameplateShowEnemies") == "0" or C_CVar.GetCVar("nameplateShowAll") == "0")
@@ -498,12 +532,10 @@ end
 -- A mob without a nameplate is only there for an addon once you point at it, and the game may be set to give
 -- them one only in a fight, or never. So they are kept on, and as far as the game lets them reach: from when you log
 -- in, and again when something turns them off. Not in a fight, when the game doesn't let an addon set this.
-local PLATES, REACH = { "nameplateShowEnemies", "nameplateShowAll" }, "nameplateMaxDistance"
 local FURTHEST = { 100, 60, 41 } -- yards to try: what the game allows differs, and it doesn't say
 local KEEP = 1 -- seconds between looks at whether they are still on
 local reach -- how far they turned out to go
 
-local function yardsNow() return tonumber(C_CVar.GetCVar(REACH)) end
 local function tendPlates()
     local db = QCG.db
     if not (C_CVar and C_CVar.SetCVar and db) or InCombatLockdown() then return end
@@ -580,6 +612,67 @@ local on = {
 for event in pairs(on) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, ...) on[event](...) end)
 
+---------------------------------------------------------------------- who to talk to
+-- The game draws the portrait of someone near you, and of anyone else by the number of what they look like. That number it
+-- only gives for a model it has loaded.
+local looks, model = {}, nil -- [npc] = the number, or false while it isn't known
+local function lookOf(npc)
+    if looks[npc] == nil and SetPortraitTextureFromCreatureDisplayID then
+        looks[npc] = false
+        pcall(function()
+            if not model then
+                model = CreateFrame("PlayerModel", nil, UIParent)
+                model:SetSize(1, 1)
+                model:SetPoint("TOPLEFT", UIParent, "TOPLEFT")
+                model:SetAlpha(0)
+            end
+            model.npc = npc
+            model:Show()
+            model:SetCreature(npc)
+        end)
+    end
+    if model and model.npc == npc and not looks[npc] then
+        local ok, number = pcall(model.GetDisplayInfo, model)
+        if ok and type(number) == "number" and number > 0 then
+            looks[npc], model.npc = number, nil
+            model:Hide()
+        end
+    end
+    return looks[npc] or nil
+end
+
+-- Their name as the guide has it, under the distance, and their portrait as soon as there is one.
+function tellWho()
+    local r, t, now = compass.person, QCG:GetTarget(), GetTime()
+    local name, npc = t and t.person, t and t.npc
+    if r.name ~= name or r.npc ~= npc then
+        r.name, r.npc, r.drawn, r.again = name, npc, false, 0
+        for _, piece in ipairs({ r.ring, r.back, r.portrait, r.icon }) do piece:Hide() end
+        r.label:ClearAllPoints()
+        r.label:SetPoint("RIGHT", r.ring) -- without a portrait it is the name alone
+        r.label:SetText(name or "")
+        r:SetShown(name ~= nil)
+    end
+    if not npc or r.drawn or now < r.again then return end
+    r.again = now + SCAN
+    QCG:EachNear({ ["n" .. npc] = true }, function(_, _, unit)
+        if unit and not r.drawn then
+            SetPortraitTexture(r.portrait, unit)
+            r.drawn = true
+        end
+    end)
+    local look = not r.drawn and lookOf(npc)
+    if look then
+        SetPortraitTextureFromCreatureDisplayID(r.portrait, look)
+        r.drawn = true
+    end
+    if r.drawn then
+        for _, piece in ipairs({ r.ring, r.back, r.portrait }) do piece:Show() end
+        r.label:ClearAllPoints()
+        r.label:SetPoint("RIGHT", r.ring, "LEFT", -GAP, 0)
+    end
+end
+
 ---------------------------------------------------------------------- what it shows
 -- Asks Nav.lua where to go, and shows that: the compass, the radar, or nothing.
 local function look()
@@ -609,12 +702,12 @@ local function look()
                     f:SetShown(alpha == 1)
                 end
                 fade(hud, 1)
-                Anim.Move(hud, 0, 0, FADE)
+                slide(0)
             end
             if want == "compass" and mode ~= "compass" then turned = nil end
         else
             fade(hud, 0)
-            Anim.Move(hud, 0, SLIDE, FADE)
+            slide(SLIDE)
         end
         mode = want
         if want ~= "compass" then hang() end
@@ -624,6 +717,7 @@ local function look()
     bearing = way
     compass.needle:SetShown(way ~= nil)
     compass.label:SetText(words or string.format("%d yd", yards))
+    tellWho()
     hang()
 end
 function QCG:UpdateCompass() look() end

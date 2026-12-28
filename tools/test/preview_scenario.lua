@@ -25,3 +25,7 @@ for _ = 1, 40 do
     if n >= 3 then break end
 end
 QCG:RefreshGuide()
+if os.getenv("FADED") then -- as it is five seconds after the mouse was last on it
+    frame():SetAlpha(0)
+    for _, f in ipairs(FRAMES) do if f.pill then f.pill:SetAlpha(1) end end
+end

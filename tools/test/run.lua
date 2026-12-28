@@ -45,6 +45,7 @@ function Obj:GetWidth() return self.w or 0 end
 function Obj:GetHeight() return self.h or 0 end
 function Obj:GetLeft() return 100 end
 function Obj:GetTop() return 600 end
+function Obj:GetRight() return self:GetLeft() + self:GetWidth() end
 function Obj:GetBottom() return 600 - (self.h or 0) end
 function Obj:GetFrameLevel() return 1 end
 function Obj:GetStringWidth() return #self:GetText() * 6 end
@@ -147,7 +148,7 @@ C_QuestLog = {
     IsFailed = function(q) return FAILED[q] or false end,
     GetQuestTagInfo = function(q) return TAGGED[q] and { tagID = TAGGED[q], tagName = "Tag" } or nil end,
     IsQuestFlaggedCompleted = function(q) return FLAGGED[q] or false end,
-    GetQuestObjectives = function(q) return OBJECTIVES[q] or { { text = "Something: 0/1", numFulfilled = 0, numRequired = 1, finished = false } } end,
+    GetQuestObjectives = function(q) return OBJECTIVES[q] or TalkOnly and TalkOnly(q) and {} or { { text = "Something: 0/1", numFulfilled = 0, numRequired = 1, finished = false } } end,
     GetMaxNumQuestsCanAccept = function() return 40 end,
     GetQuestsOnMap = function(map) return PINS[map] end, -- { { questID, x, y } }, 0 to 1
 }
@@ -287,6 +288,11 @@ local function loadAddon(folder, name)
 end
 loadAddon(os.getenv("THE_POD") or "../the-pod", "ThePod")
 local ns = loadAddon(".", "TheQuestPod")
+-- For a quest that only sends you to somebody the game lists nothing to do.
+function TalkOnly(q)
+    local t, F = ns.Quests and ns.Quests[q], ns.QuestFields
+    return t and not (t[F.obj_kill] or t[F.obj_item] or t[F.obj_obj] or t[F.obj_go])
+end
 ns.UI.Anim.Fade = function(f, to, _, done) f:SetAlpha(to); if done then done(f) end end -- at once: no frames pass here
 ns.UI.Anim.Tween = function(f, _, _, step, _, done) step(f, 1); if done then done(f) end end
 collectgarbage("collect")
@@ -760,6 +766,7 @@ for qid in pairs(QCG.Quests) do
         line.finished = false; expect(false, "lost again")
     end
 end
+C_QuestLog.GetQuestObjectives = realObjectives
 -- Every quest's lines can be drawn: taken, done and handed in.
 local lineCount = 0
 for qid in pairs(QCG.Quests) do
@@ -881,7 +888,7 @@ local withItem -- a quest with an item to use
 for qid in pairs(QCG.Quests) do
     local items = QCG:Get(qid, "qitems")
     local target = QCG:ObjectiveTargets(qid)[1]
-    if items and target and target.verb == "kill" and (not withItem or qid < withItem) then withItem = qid end
+    if items and target and target.verb == "kill" and not QCG:DoneWith(target) and (not withItem or qid < withItem) then withItem = qid end
 end
 local used = QCG:Get(withItem, "qitems")[1]
 C_Item.GetItemSpell = function(id) if id == used then return "Spell", 1 end end
@@ -898,6 +905,52 @@ assert(#QCG:StopItems({ steps = { kill } }) == 0, "an item you don't have on the
 local lines = QCG:StopLines({ steps = { kill } }, true)
 if lines[#lines].skip == withItem then table.remove(lines) end
 assert(#lines == 1 and lines[1].names[1] == kill.target.name and lines[1].text:find("^Kill ") and lines[1].text:find(" %d+/%d+$"), "an objective's line doesn't target its mob")
+-- What is done with whom an objective counts, by the words for it and whose side they are on, not always a kill.
+do
+    local side, objectives = UnitFactionGroup, C_QuestLog.GetQuestObjectives
+    local function says(qid, name, faction)
+        UnitFactionGroup = function() return faction or "Horde" end
+        for _, t in ipairs(QCG:ObjectiveTargets(qid)) do
+            if t.name == name then
+                local does = QCG:DoneWith(t) or { how = "Kill", icon = "kill" }
+                local line = QCG:StopLines({ steps = { { kind = "do", qid = qid, target = t, spot = t.spots[1] or {} } } }, true)
+                for _, l in ipairs(line) do
+                    local plain = l.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                    if l.x and l.x.target == t then assert(plain:find(does.how .. " " .. name, 1, true) and l.icon == does.icon, plain .. " " .. l.icon) end
+                end
+                return does.how .. ", " .. does.icon
+            end
+        end
+    end
+    for _, c in ipairs({ { 96658, "William Pickman", "Talk to, talk" }, { 97204, "Kar Stormsinger", "Learn the Apprentice Riding skill from, talk" },
+        { 364, "Mindless Zombie", "Kill, kill" }, { 590, "Calvin Montague", "Kill, kill" }, { 6082, "Armored Scorpid", "Tame, use" },
+        { 5650, "Deathguard Kel", "Heal, use" }, { 434, "Lord Gregor Lescovar", "Kill, kill", "Alliance" }, { 5251, "Archivist Galford", "Kill, kill" },
+        { 1640, "Bartleby", "Kill, kill", "Alliance" }, { 91294, "Hilda the Breaker", "Talk to, talk" }, { 96997, "Red Skeletal Horse", "Inspect, use" },
+        { 9165, "Field Marshal Chambers", "Talk to, talk" }, { 8968, "Jarien", "Kill, kill" } }) do
+        local got = says(c[1], c[2], c[4])
+        assert(got == c[3], c[2] .. ": " .. tostring(got) .. " instead of " .. c[3])
+    end
+    -- Once it is in the log, the game's own line for it goes first.
+    local line
+    LOG[#LOG + 1] = 96658
+    C_QuestLog.GetQuestObjectives = function(q) return q == 96658 and { { text = line, finished = false, type = "monster", numFulfilled = 0, numRequired = 1 } } or {} end
+    for text, want in pairs({ ["Learn cooking from William Pickman in Brill: 0/1"] = "Learn cooking from, talk", ["0/1 William Pickman slain"] = "Kill, kill",
+        ["0/1 Listen to William Pickman's story"] = "Talk to, talk", ["William Pickman: 0/1"] = "Talk to, talk" }) do
+        line = text
+        QCG:Resync(); runTimers()
+        local got = says(96658, "William Pickman")
+        assert(got == want, text .. ": " .. tostring(got))
+    end
+    LOG[#LOG] = nil
+    C_QuestLog.GetQuestObjectives, UnitFactionGroup = objectives, side
+    QCG:Resync(); runTimers()
+    for text, icon in pairs({ ["Kobold Vermin slain"] = "kill", ["Speak with the captain"] = "talk", ["Learn to fish"] = "talk", ["Wounded Soldiers healed"] = "use",
+        ["Find the hidden camp"] = "explore", ["Kobold Vermin"] = "kill" }) do assert(QCG:IconFor(text) == icon, text) end
+    -- Nothing that only stands for a thing to do is named.
+    for qid in pairs(QCG.Quests) do
+        for _, t in ipairs(QCG:ObjectiveTargets(qid)) do assert(not (t.verb == "kill" and QCG:IsMark(t.name)), "a mark is named: " .. t.label) end
+    end
+end
 for id, item in pairs(QCG.Items) do -- an item that starts a quest
     local qid
     for q in pairs(QCG.Quests) do if (QCG:Get(q, "st_item") or {})[1] == id and QCG:Status(q) == "available" then qid = q; break end end
@@ -1035,7 +1088,7 @@ do
     assert(hud.shown and compass.shown and not radar.shown and compass.label.text:GetText():find("^%d+ yd$") and #rows == 0)
     here = { spotNow.map, spotNow.x, spotNow.y }
     assert(look() == "radar" and radar.shown and not compass.shown, "no radar inside the area")
-    assert(#rows == 1 and rows[1].label.text:GetText() == QCG:NpcName(mob) and rows[1].portrait.shown and PORTRAITS == 1, "the mob beside you isn't listed")
+    assert(#rows == 1 and rows[1].label.text:GetText() == QCG:NpcName(mob) .. ", within 60 yd" and rows[1].portrait.shown and PORTRAITS == 1, "the mob beside you isn't listed")
     UNITS.nameplate2 = { guid = "Creature-0-1-2-3-" .. mob .. "-0000BBBB" }
     UNITS.nameplate3 = { guid = "Creature-0-1-2-3-999999-0000CCCC" }
     UNITS.softinteract = { guid = "GameObject-0-1-2-3-55-0000DDDD" }
@@ -1373,9 +1426,9 @@ end
 
 -- A trip out of the zone before the end of the route is only made when it opens up something in the zone:
 -- a quest done here and handed in elsewhere, with nothing after it here, is handed in at the end. Unless the log is
--- full: then a zone is visited to hand in all there is for it.
+-- full: then a zone is visited to hand in all there is for it. Or the guide goes there for something else: then it goes along.
 do
-    local zones, atEnd, away = 0, 0, 0
+    local zones, atEnd, away, along = 0, 0, 0, 0
     for key in pairs(QCG:GetGroups()) do
         local home = key:sub(1, 1) == "m" and tonumber(key:sub(2))
         local steps = home and QCG:BuildGuide(key) or {}
@@ -1395,23 +1448,32 @@ do
                 if i > lastHere then atEnd = atEnd + 1
                 else
                     -- Something later has to wait for it: a quest that needs it, or one that can't be handed in before it.
-                    local needed = false
-                    for k = i + 1, #steps do
-                        local y = steps[k]
-                        for _, list in ipairs({ QCG:Get(y.qid, "pre_all") or {}, QCG:Get(y.qid, "pre_any") or {},
-                            QCG:DoBefore(y.qid), QCG:FinishBefore(y.qid), { QCG:Get(y.qid, "off_by") } }) do
-                            for _, p in ipairs(list) do needed = needed or p == x.qid end
+                    local function isNeeded(i, qid)
+                        for k = i + 1, #steps do
+                            local y = steps[k]
+                            for _, list in ipairs({ QCG:Get(y.qid, "pre_all") or {}, QCG:Get(y.qid, "pre_any") or {},
+                                QCG:DoBefore(y.qid), QCG:FinishBefore(y.qid), { QCG:Get(y.qid, "off_by") } }) do
+                                for _, p in ipairs(list) do if p == qid then return true end end
+                            end
                         end
-                        if needed then break end
+                        return false
                     end
-                    assert(needed or full, key .. ": leaves the zone to hand in " .. x.qid .. " " .. QCG:Name(x.qid) .. ", with nothing after it")
+                    local needed, with = isNeeded(i, x.qid), false -- with: something else to do on the same trip
+                    for _, way in ipairs(needed and {} or { -1, 1 }) do
+                        local k = i + way
+                        while steps[k] and outside(steps[k]) and steps[k].spot.map == x.spot.map do
+                            with, k = with or steps[k].kind ~= "turnin" or isNeeded(k, steps[k].qid), k + way
+                        end
+                    end
+                    along = along + (with and not needed and 1 or 0)
+                    assert(needed or full or with, key .. ": leaves the zone to hand in " .. x.qid .. " " .. QCG:Name(x.qid) .. ", with nothing after it")
                     away = away + 1
                 end
             end
         end
     end
-    io.write(("handed in elsewhere: %d at the end, %d earlier, in %d zones\n"):format(atEnd, away, zones))
-    assert(atEnd > 0)
+    io.write(("handed in elsewhere: %d at the end, %d earlier (%d on a trip there for something else), in %d zones\n"):format(atEnd, away, along, zones))
+    assert(atEnd > 0 and along > 0)
 end
 
 -- Lower levels come first, and after something else the guide goes on where you left off.
@@ -1445,19 +1507,30 @@ do
             fire("QUEST_LOG_UPDATE"); runTimers(); QCG:CurrentStop()
         end
     end
-    -- The route as it was, apart from the current step, which can be the next person with those kills on the way there.
-    local function goesOn(was, stop, why)
+    -- The route as it was, apart from the current step, which can be the next person with those kills on the way there, and
+    -- from quests that what was done in the meantime has opened: `done` = what was handed in before that.
+    local function goesOn(was, stop, why, done)
         local now, has = QCG:CurrentStop(), {}
         for _, x in ipairs(now.steps) do has[x.kind .. x.qid] = true end
+        for _, x in ipairs(QCG:GuideSteps()) do
+            for _, list in ipairs({ QCG:Get(x.qid, "pre_all") or {}, QCG:Get(x.qid, "pre_any") or {}, QCG:DoBefore(x.qid) }) do
+                for _, p in ipairs(list) do if FLAGGED[p] and not done[p] then has[x.kind .. x.qid] = true end end
+            end
+        end
         for _, x in ipairs(stop.steps) do assert(x.optional or QCG:StepDone(x) or has[x.kind .. x.qid], why .. ": another step, " .. x.kind .. x.qid) end
         local function rest(list)
             local out = {}
             for line in list:gmatch("[^\n]+") do if not has[line:match("^%l+%d+")] then out[#out + 1] = line end end
-            return table.concat(out, "\n")
+            return out
         end
-        assert(rest(order()) == rest(was), why .. ": another route")
+        local before, after = rest(was), rest(order())
+        for i = 1, math.max(#before, #after) do
+            assert(before[i] == after[i], why .. ": another route, " .. tostring(after[i]) .. " instead of " .. tostring(before[i]))
+        end
     end
     local right, wrong = 0, 0
+    local room = C_QuestLog.GetMaxNumQuestsCanAccept -- with a full log pick-ups wait, and those are others after another zone
+    C_QuestLog.GetMaxNumQuestsCanAccept = function() return 1000 end
     for _, key in ipairs({ "m1413", "m1434", "m1444", "m1446" }) do
         here = { 1429, 42, 65 }
         QCG.db.routes = nil
@@ -1473,17 +1546,19 @@ do
             end
         end
         play(12)
-        local was, stop = order(), QCG:CurrentStop()
+        local was, stop, done = order(), QCG:CurrentStop(), {}
+        for qid in pairs(FLAGGED) do done[qid] = true end
         QCG:OpenGuide("m1436"); play(3) -- another zone
         QCG:OpenGuide(key)
-        goesOn(was, stop, key .. " after another zone")
+        goesOn(was, stop, key .. " after another zone", done)
         fire("PLAYER_LOGOUT")
         local saved = QCG.db.routes
         QCG:OpenGuide("m1436"); QCG.db.routes = saved -- as after a log out: elsewhere, with what was saved
         here = { 1453, 60, 60 }
         QCG:OpenGuide(key)
-        goesOn(was, stop, key .. " after a log out")
+        goesOn(was, stop, key .. " after a log out", done)
     end
+    C_QuestLog.GetMaxNumQuestsCanAccept = room
     -- From here on you are past gathering quests in other zones: the steps are in the zone itself.
     local begun = QCG.GuideBegun
     QCG.GuideBegun = function() return true end
@@ -2076,28 +2151,37 @@ do -- the guide setup: the kind of guide, its options, the dungeons, and where t
 
     -- Too low for the only dungeon ticked: the setup says so, and the guide gets you there with quests.
     local function said(text) for _, t in ipairs(TEXTS) do if t:GetText():find(text, 1, true) and visible(t) then return t end end end
-    for _, chain in ipairs({ true, false }) do -- one with quests to do before it at that level, and one without
+    for _, from in ipairs({ 16, 22 }) do -- the next one, and one some levels off
         LEVEL, QCG.db.dungeons = 14, {}; fire("PLAYER_LEVEL_UP", 14); runTimers()
         local later = QCG:AsMode("dungeon", function()
             for _, d in ipairs(QCG:DungeonList()) do
-                if d.level > 15 and not d.raid and (#QCG:BuildGuide("d" .. d.area, nil, nil, "list") > 0) == chain then return d end
+                if d.level >= from and not d.raid then return d end
             end
         end)
         start("dungeon"); button("Clear all"); press("a dungeon", rowOf(later.area)); button("Next")
         local here
         for _, f in ipairs(FRAMES) do if visible(f) and rawget(f, "words") and f.title:GetText() == "Where you are now" then here = f end end
-        assert(here and here.note:GetText() == later.name .. " is next, at level " .. later.level .. ". The guide starts with quests to get there.", "the setup doesn't say what is next")
+        assert(here and here.note:GetText() == later.name .. " is next, at level " .. later.level .. ". The guide starts with the quests that lead there.", "the setup doesn't say what is next")
         assert(here.side:GetText() == "Best for you" and here.selected, "where you are isn't what is recommended")
         button("Start guide"); QCG:CheckLeg(); runTimers()
-        for at = 14, later.level - 1, chain and 1 or 5 do
+        for at = 14, later.level - 1, from == 16 and 1 or 4 do
             LEVEL = at; fire("PLAYER_LEVEL_UP", at); runTimers(); QCG:CheckLeg(); runTimers()
             local key = QCG.db.guideZone
-            assert(key and #QCG:GuideSteps() > 0, "no quests on the way to the next dungeon, at level " .. at)
-            assert(chain or QCG:IsForXP(key), "nothing to do for the dungeon, but no zone to level up in: " .. key)
+            assert(key == "d" .. later.area, "at level " .. at .. " it isn't on its way to the dungeon: " .. tostring(key))
+            local first, own, xp = QCG:OpenSteps()[1], 0, 0
+            assert(first and not first.spot.inside, "nothing to do on the way to the next dungeon, at level " .. at)
             local tabs, now = QCG:OpenGuides()
             assert(QCG:TabName(tabs[now]) == later.name, "the tab isn't called after the dungeon")
             assert(QCG:LeavingLeg() or said(" to level " .. later.level .. " for " .. later.name), "the guide doesn't say what it levels you up for")
-            for _, x in ipairs(QCG:GuideSteps()) do assert(QCG:Get(x.qid, "inst") ~= later.area, "too early for " .. x.qid) end
+            -- The plan goes all the way: its own quests are in it, and in the dungeon itself nothing before the last level.
+            local into = false
+            for _, x in ipairs(QCG:GuideSteps()) do
+                into = into or x.spot and x.spot.inside ~= nil or false
+                if QCG:Get(x.qid, "inst") == later.area then own = own + 1 end
+                if x.kind == "turnin" and not into then xp = xp + QCG:QuestXP(x.qid) end
+            end
+            assert(own > 0 and into and xp > 0, "the dungeon itself isn't in the plan at level " .. at)
+            for _, x in ipairs(QCG:OpenSteps()) do assert(not (x.spot and x.spot.inside), "too early for " .. x.qid) end
         end
         LEVEL = later.level; fire("PLAYER_LEVEL_UP", LEVEL); runTimers(); QCG:CheckLeg(); runTimers()
         assert(QCG.db.guideZone == "d" .. later.area and not QCG:NextDungeon(), "at the level, but not at the dungeon: " .. tostring(QCG.db.guideZone))
@@ -2212,7 +2296,8 @@ do -- how far a guide is: what is done of it moves from one side of the count to
             for i = #LOG, 1, -1 do if LOG[i] == x.qid then table.remove(LOG, i) end end
             fire("QUEST_TURNED_IN", x.qid); fire("QUEST_LOG_UPDATE"); runTimers()
             local now, all = QCG:GuideProgress(key)
-            assert(now == done + 1, ("%s: %d done after handing in one of %d"):format(key, now, done))
+            -- One that is only taken along on a trip isn't one of the guide's own.
+            assert(now == done + 1 or now == done and x.why == QCG.ALONG, ("%s: %d done after handing in one of %d"):format(key, now, done))
             assert(all >= now and all >= total - 5, ("%s: %d quests in it, then %d"):format(key, total, all))
             counted, elsewhere = counted + 1, elsewhere + (inZone[x.qid] and 0 or 1)
         end

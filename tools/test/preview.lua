@@ -40,6 +40,7 @@ function Obj:SetTexture(t) self.tex = t end
 function Obj:SetTexCoord(...) self.coord = { ... } end
 function Obj:SetClipsChildren() self.clips = self end
 function Obj:SetAlpha(a) self.alpha = a end
+function Obj:SetIgnoreParentAlpha(on) self.ownAlpha = on end
 function Obj:SetEnabled(on) self.off = not on end
 function Obj:IsEnabled() return not rawget(self, "off") end
 function Obj:SetJustifyH(j) self.justify = j end
@@ -103,11 +104,14 @@ local function esc(t) return (t:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub("|c%x%
 local items = TheQuestPodButtons
 for _, o in ipairs(made) do
     local on, clip, strata, alpha, p = o.shown ~= false, nil, 0, o.alpha or 1, o.parent
+    local own = rawget(o, "ownAlpha") -- it, or something it is in, doesn't fade with what that is in
     while p and p ~= F and p ~= items do
         on = on and p.shown ~= false
-        clip, strata, alpha = clip or p.clips, strata ~= 0 and strata or STRATA[p.strata] or 0, alpha * (p.alpha or 1)
+        clip, strata, alpha = clip or p.clips, strata ~= 0 and strata or STRATA[p.strata] or 0, own and alpha or alpha * (p.alpha or 1)
+        own = own or rawget(p, "ownAlpha")
         p = p.parent
     end
+    if p == F and not own then alpha = alpha * (F.alpha or 1) end
     if on and p and (p == F or F == TheQuestPodGuide) and o.layer and o.layer ~= "HIGHLIGHT" then
         local x, y, w, h = rect(o)
         local holder = o.parent
