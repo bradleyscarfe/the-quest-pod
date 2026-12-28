@@ -128,16 +128,16 @@ def split(row):
     return out + [row[at:]]
 
 
-def main():
+def edit(numbers, lists, change, words=frozenset()):
+    """Lets change(quests) work on these fields of the quests in Data/Quests.lua, and writes what is different."""
     path = os.path.join(HERE, "..", "Data", "Quests.lua")
     lines = open(path, encoding="utf-8").read().split("\n")
     head = next(i for i, l in enumerate(lines) if l.startswith("QCG.QuestFields="))
     fields = re.findall(r"(\w+)=\d+", lines[head])
-    if "first" not in fields:
-        fields.append("first")
-        lines[head] = "QCG.QuestFields={" + ",".join(f"{n}={i + 1}" for i, n in enumerate(fields)) + "}"
-    numbers = {"side", "races", "classes", "flags", "bc_for", "nxt"}
-    lists = {"st_npc", "st_obj", "st_item", "pre_all", "pre_any", "excl", "lock_by", "obj_item", "first"}
+    for f in sorted(numbers | lists):
+        if f not in fields:
+            fields.append(f)
+            lines[head] = "QCG.QuestFields={" + ",".join(f"{n}={i + 1}" for i, n in enumerate(fields)) + "}"
     quests, rows = {}, {}
     for i, l in enumerate(lines):
         m = re.fullmatch(r"\[(\d+)\]=\{(.*)\},", l)
@@ -147,9 +147,10 @@ def main():
             get = dict(zip(fields, raw))
             r = {f: 0 if get[f] == "nil" else int(get[f]) for f in numbers}
             r.update({f: [] if get[f] == "nil" else [int(n) for n in get[f][1:-1].split(",")] for f in lists})
+            r.update({f: get[f] for f in words})  # as they are written, only to look at
             r["name"] = get["name"]
             quests[int(m[1])], rows[int(m[1])] = r, (i, raw, {f: r[f] for f in numbers | lists})
-    done = link(quests, read_next())
+    change(quests)
     for qid, (i, raw, was) in rows.items():
         changed = {f: v for f, v in quests[qid].items() if f in was and v != was[f]}
         for f, v in changed.items():
@@ -159,6 +160,13 @@ def main():
                 raw.pop()
             lines[i] = f"[{qid}]={{{','.join(raw)}}},"
     open(path, "w", encoding="utf-8").write("\n".join(lines))
+
+
+def main():
+    done = {}
+    edit(numbers={"side", "races", "classes", "flags", "bc_for", "nxt"},
+         lists={"st_npc", "st_obj", "st_item", "pre_all", "pre_any", "excl", "lock_by", "obj_item", "first"},
+         change=lambda quests: done.update(link(quests, read_next())))
     for what, l in done.items():
         print(what, len(l))
     return done

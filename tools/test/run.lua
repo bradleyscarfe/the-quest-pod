@@ -62,7 +62,13 @@ function Obj:SetText(t)
     if label and label ~= self then label:SetText(t) end
 end
 function Obj:GetText() return rawget(self, "_text") or "" end
-function Obj:CreateFontString() return newObj("FontString") end
+TEXTS = {} -- every line of text there is
+function Obj:CreateFontString()
+    local t = newObj("FontString")
+    t.parent = self
+    TEXTS[#TEXTS + 1] = t
+    return t
+end
 function Obj:CreateTexture() return newObj("Texture") end
 local pictures = {} -- every picture a texture was given
 function Obj:SetTexture(t) if type(t) == "string" then pictures[t] = true end end
@@ -2067,6 +2073,38 @@ do -- the guide setup: the kind of guide, its options, the dungeons, and where t
     for _, d in ipairs(QCG:DungeonList()) do assert(d.chosen, "not chosen with all of them: " .. d.name) end
     button("Next"); button("Start guide")
     assert(QCG.db.guideZone == best[1].key, "it doesn't start with the best")
+
+    -- Too low for the only dungeon ticked: the setup says so, and the guide gets you there with quests.
+    local function said(text) for _, t in ipairs(TEXTS) do if t:GetText():find(text, 1, true) and visible(t) then return t end end end
+    for _, chain in ipairs({ true, false }) do -- one with quests to do before it at that level, and one without
+        LEVEL, QCG.db.dungeons = 14, {}; fire("PLAYER_LEVEL_UP", 14); runTimers()
+        local later = QCG:AsMode("dungeon", function()
+            for _, d in ipairs(QCG:DungeonList()) do
+                if d.level > 15 and not d.raid and (#QCG:BuildGuide("d" .. d.area, nil, nil, "list") > 0) == chain then return d end
+            end
+        end)
+        start("dungeon"); button("Clear all"); press("a dungeon", rowOf(later.area)); button("Next")
+        local here
+        for _, f in ipairs(FRAMES) do if visible(f) and rawget(f, "words") and f.title:GetText() == "Where you are now" then here = f end end
+        assert(here and here.note:GetText() == later.name .. " is next, at level " .. later.level .. ". The guide starts with quests to get there.", "the setup doesn't say what is next")
+        assert(here.side:GetText() == "Best for you" and here.selected, "where you are isn't what is recommended")
+        button("Start guide"); QCG:CheckLeg(); runTimers()
+        for at = 14, later.level - 1, chain and 1 or 5 do
+            LEVEL = at; fire("PLAYER_LEVEL_UP", at); runTimers(); QCG:CheckLeg(); runTimers()
+            local key = QCG.db.guideZone
+            assert(key and #QCG:GuideSteps() > 0, "no quests on the way to the next dungeon, at level " .. at)
+            assert(chain or QCG:IsForXP(key), "nothing to do for the dungeon, but no zone to level up in: " .. key)
+            local tabs, now = QCG:OpenGuides()
+            assert(QCG:TabName(tabs[now]) == later.name, "the tab isn't called after the dungeon")
+            assert(QCG:LeavingLeg() or said(" to level " .. later.level .. " for " .. later.name), "the guide doesn't say what it levels you up for")
+            for _, x in ipairs(QCG:GuideSteps()) do assert(QCG:Get(x.qid, "inst") ~= later.area, "too early for " .. x.qid) end
+        end
+        LEVEL = later.level; fire("PLAYER_LEVEL_UP", LEVEL); runTimers(); QCG:CheckLeg(); runTimers()
+        assert(QCG.db.guideZone == "d" .. later.area and not QCG:NextDungeon(), "at the level, but not at the dungeon: " .. tostring(QCG.db.guideZone))
+        assert(said("Dungeon guide, "), "the dungeon's own count is gone")
+    end
+    LEVEL = 25; fire("PLAYER_LEVEL_UP", 25); runTimers()
+    start("dungeon"); button("Choose all"); button("Next"); button("Start guide")
 
     -- Levelling: the zones are looked at while the dungeon guide goes on, the quickest first.
     start("level")

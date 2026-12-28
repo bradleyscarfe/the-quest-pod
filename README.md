@@ -20,8 +20,11 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
 - `/quest` opens the guide setup, the one place a guide is started (`/qcg`, from the addon's first name, does the same). Its steps:
   1. The kind of guide:
      - Completionist: zone by zone, every quest, no breadcrumb skipped. The one described below.
-     - Dungeon quests: every quest of the dungeons you choose, with the chains that unlock them wherever those are.
-       Other quests only where the way passes them. A dungeon waits until you are the level for its quests.
+     - Dungeon quests: every quest of the dungeons you choose, with the chains that unlock them wherever those are, breadcrumbs
+       included. Other quests only where the guide goes anyway: done within 250 yards of there, given and handed in within 1,000.
+       A dungeon waits until you are the level for its quests. Until then the guide does what comes before them, and then the
+       zones that give the most XP per hour, as the levelling guide picks them.
+       A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
      - Levelling: quests only, picked for XP per hour, the way there counted in. It leaves out what isn't worth its
        time: far trips for one quest, long chains, mobs well above you. When another zone is clearly better it finishes
        what you have taken and moves on. It ends at the highest level.
@@ -30,7 +33,7 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   3. For a dungeon guide, which dungeons. They are ticked to begin with, raids aren't.
   4. Where to begin, with the best for your level first: for the completionist the zones with the most to do around your
      level, or any zone, dungeon, class or profession from the list; for levelling the zones that give the most XP per
-     hour, as reckoned; for dungeons the ones closest to your level. Levelling and dungeon guides go on to the next by themselves.
+     hour, as reckoned; for dungeons the ones closest to your level, or which one is next. Levelling and dungeon guides go on to the next by themselves.
   Nothing is kept of how far a guide was: it is worked out from your quests as they are now.
 - You can have several guides open, each with a tab at the top of the guide window: as many zones as you like, and one levelling
   and one dungeon guide. The + after the tabs starts another in the setup; choosing a zone that is open already goes to its tab.
@@ -185,7 +188,7 @@ list, tooltips and map pins. The tests and previews expect The Pod in a folder `
 `THE_POD` says. `python3 tools/test/preview.py m1452 out.png` draws the guide (add a scenario
 and `ThePodOptions` for the settings and the quest list, and `THEME=light` before it for light) to look at without the game.
 `tools/test/formula.lua` checks the route of every guide against the rules above, `tools/test/zones.lua` plays every
-guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60,
+guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60 (on the XP of their quests alone, with no dungeon quest lost),
 `tools/test/whole.lua` one character through the whole game, `tools/test/tabs.lua` opens, changes between and closes several guides, `tools/test/flights.lua` tries which flight paths you know, and `tools/test/talk.lua` tries the automation with quest
 givers and flight masters, and `tools/test/first.lua` every breadcrumb and every item a quest needs first; how to run each is at its top.
 

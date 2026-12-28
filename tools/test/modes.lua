@@ -38,6 +38,7 @@ local been, errands = {}, 0
 local errandDone = QCG.ErrandDone
 function QCG:ErrandDone(id) return id ~= "auction" and been[id] or errandDone(self, id) end
 local xp, seconds, legs, steps, quests = 0, 0, 0, 0, 0
+local forXP, given = 0, 0 -- the quests in zones for their experience, and the levels no quest was left for
 local function toLevel(n) LEVEL = n; fire("PLAYER_LEVEL_UP", n); QCG:Resync(); runTimers() end
 local function act(x)
     local from = spotHere()
@@ -54,12 +55,19 @@ local function act(x)
     end
     local s, e = QCG:StepEffort(x)
     seconds, xp = seconds + s, xp + e
-    if os.getenv("STEPS") then io.write(("    %-7s %d %s [%d]\n"):format(x.kind, x.qid, QCG:Name(x.qid), QCG:Get(x.qid, "level") or 0)) end
+    if os.getenv("STEPS") then io.write(("    %2d %-7s %d %s [%d]\n"):format(LEVEL, x.kind, x.qid, QCG:Name(x.qid), QCG:Get(x.qid, "level") or 0)) end
     if x.kind == "accept" then
         check(QCG:Status(x.qid) == "available", "taken when it isn't open:", x.qid, QCG:Name(x.qid), QCG:Status(x.qid))
-        if mode == "level" then
+        if QCG:IsForXP(QCG.db.guideZone) then
             check(QCG:Option("elite") or not QCG:GroupKind(x.qid), "for a group:", x.qid, QCG:Name(x.qid))
             check((QCG:Get(x.qid, "level") or 0) <= LEVEL + QCG.PACE.above, "too hard:", x.qid, QCG:Name(x.qid))
+        end
+        if mode == "dungeon" and not QCG:IsForXP(QCG.db.guideZone) and x.why ~= QCG.CLOSE_BY then
+            for _, b in ipairs(QCG:DoBefore(x.qid)) do
+                local other = false -- another version of it that is still to come
+                for _, r in ipairs(QCG:RivalsOf(b)) do other = other or r ~= x.qid and QCG:CanStillDo(r) end
+                check(other or not QCG:HoldsBack(b, x.qid), "passed over:", b, QCG:Name(b), "for", x.qid, QCG:Name(x.qid))
+            end
         end
         LOG[#LOG + 1] = x.qid
         check(#LOG <= C_QuestLog.GetMaxNumQuestsCanAccept(), "the quest log is full")
@@ -73,16 +81,15 @@ local function act(x)
         for n, q in ipairs(LOG) do if q == x.qid then table.remove(LOG, n); break end end
         FLAGGED[x.qid] = true
         quests = quests + 1
+        if QCG:IsForXP(QCG.db.guideZone) then forXP = forXP + 1 end
         fire("QUEST_TURNED_IN", x.qid)
     end
     fire("QUEST_LOG_UPDATE"); runTimers()
-    if mode == "level" then
-        local up = LEVEL
-        while up < 60 and xp >= NEED[up] do xp, up = xp - NEED[up], up + 1 end
-        if up > LEVEL then
-            if up % 5 == 0 then io.write(("level %d after %.1f hours, %d quests\n"):format(up, seconds / 3600, quests)) end
-            toLevel(up)
-        end
+    local up = LEVEL
+    while up < 60 and xp >= NEED[up] do xp, up = xp - NEED[up], up + 1 end
+    if up > LEVEL then
+        if up % 5 == 0 then io.write(("level %d after %.1f hours, %d quests\n"):format(up, seconds / 3600, quests)) end
+        toLevel(up)
     end
 end
 local done = QCG.StepDone
@@ -91,13 +98,33 @@ function QCG:StepDone(x) return x.done or SOME and SOME[x] or done(self, x) end
 toLevel(1)
 for k, v in (os.getenv("OPTIONS") or ""):gmatch("(%w+)=(%w+)") do QCG.db.options[mode][k] = v == "on" end
 QCG:StartGuide(mode); runTimers()
+-- The dungeon quests this character can do in its life: none of them may be lost on the way.
+local mine = {}
+local function shown(qid)
+    for _, cat in ipairs(QCG.CATEGORIES) do
+        if cat.key ~= "dungeon" and cat.key ~= "elite" and not QCG.db.show[cat.key] and QCG:InCategory(qid, cat) then return false end
+    end
+    return true
+end
+LEVEL = 60; QCG:Resync()
+for qid, q in pairs(QCG.Quests) do
+    local d = QCG.Dungeons[q[F.inst] or 0]
+    if d and not d[2] and shown(qid) and QCG:CanStillDo(qid) then mine[#mine + 1] = qid end
+end
+table.sort(mine)
+LEVEL = 1; QCG:Resync(); runTimers()
 local last, at, idle, seen = nil, 0, 0, {}
 while steps < 20000 do
     QCG:CheckLeg(); runTimers()
     local key = QCG.db.guideZone
     if key ~= last then
         if last and os.getenv("LIST") then io.write(("  level %2d  %-7s %3d quests, %.1f hours\n"):format(LEVEL, last, quests - at, seconds / 3600)) end
-        if key then legs, seen[key] = legs + 1, (seen[key] or 0) + 1 end
+        if key then
+            legs, seen[key] = legs + 1, (seen[key] or 0) + 1
+            local goal = QCG:NextDungeon()
+            check(mode ~= "dungeon" or not QCG:IsForXP(key) or goal and goal.level > LEVEL, "levelling up for nothing:", key)
+            if goal and os.getenv("LIST") then io.write(("  to level %d for %s\n"):format(goal.level, goal.name)) end
+        end
         last, at = key, quests
     end
     local x = QCG:GuideSteps()[1]
@@ -105,6 +132,8 @@ while steps < 20000 do
     elseif not key then
         if mode == "level" then io.write("no more legs at level ", LEVEL, ": ", tostring(QCG:LegState()), "\n"); break end
         if LEVEL >= 60 then break end
+        io.write(("  no quests left at level %d: %s\n"):format(LEVEL, tostring(QCG:LegState())))
+        given, xp = given + 1, 0
         toLevel(LEVEL + 1)
     else
         idle = idle + 1
@@ -116,6 +145,11 @@ if mode == "dungeon" then
         io.write(("  %-8s level %2d: %2d of %2d quests%s\n"):format(d.area, d.level, d.done, d.quests, d.chosen and "" or " (not ticked)"))
         check(not d.chosen or d.done == d.quests, d.quests - d.done, "quests left undone in", d.area)
     end
+    for _, qid in ipairs(mine) do
+        local other = QCG:TakenInstead(qid) -- the other one of an either/or
+        check(QCG:Status(qid) == "done" or other and QCG:Get(other, "inst"), "a dungeon quest was lost:", qid, QCG:Name(qid), QCG:Status(qid), tostring(select(2, QCG:Status(qid))))
+    end
+    io.write(("%d of the quests were in zones to level up in; %d levels had no quests left\n"):format(forXP, given))
 end
 local most = 0
 for _, n in pairs(seen) do most = math.max(most, n) end

@@ -430,7 +430,8 @@ function QCG:UnskipQuest(qid) skips()[qid] = nil; forget() end
 function QCG:IsSkipped(qid)
     local guide = skips()[qid]
     -- What was skipped in one kind of guide (Modes.lua) isn't in another.
-    if guide and self.db.guideMode ~= (guide:sub(1, 1) == "d" and "dungeon" or guide:sub(1, 1) == "l" and "level" or nil) then return false end
+    local kind = guide and guide:sub(1, 1)
+    if guide and self.db.guideMode ~= ((kind == "d" or kind == "f") and "dungeon" or kind == "l" and "level" or nil) then return false end
     return guide ~= nil and (guide:sub(-1) == "+" or not self:IsLogComplete(qid))
 end
 function QCG:SkippedIn(guide)
@@ -1171,7 +1172,9 @@ local function try(what, fn, ...)
 end
 
 local pending, logChanged = false, false
+QCG.changes = 0 -- goes up whenever something changed that a quest's status depends on
 function forget()
+    QCG.changes = QCG.changes + 1
     wipe(statusCache)
     wipe(canDo)
     wipe(reasonCache)

@@ -22,7 +22,7 @@ other addons at run time.
 - Rewards, money, XP, levels, side: Wowhead, then ATT, then QuestieDB.
 - Quest items (to destroy after the quest): union of item objectives, the starter's provided item, required source items, ATT quest items and ATT turn-in costs.
 - XP (`xp`, for the levelling guide): Wowhead, then Classic, else what is usual for the quest's level; 0 for repeatable quests.
-- Dungeon (`inst`, for the dungeon guide): the quest's own zone when that is a dungeon, else the one dungeon all its objectives are in. Names and entrances (`Data/Dungeons.lua`) are QuestieDB's.
+- Dungeon (`inst`, for the dungeon guide): the quest's own zone when that is a dungeon, else the one dungeon all its objectives are in. Names and entrances (`Data/Dungeons.lua`) are QuestieDB's. `tools/dungeons.py` finds more: who gives or takes the quest is nowhere but in there, or the game's data calls it a dungeon quest and its text, the quest before it or the others of its zone say which one. Run by itself the script puts them in `Data/Quests.lua` without a rebuild.
 - Breadcrumbs (`bc_for`): QuestieDB, and what `tools/breadcrumbs.py` finds: AllTheThings' breadcrumbs (`tools/data/breadcrumbs.txt`) and QuestieDB's next quest in a chain, where that quest doesn't need the one before it. Where it is one of several ways in, it goes in `first`: done first, but not closed. Run by itself the script puts them in `Data/Quests.lua` without a rebuild.
 - Tags: a quest gets a tag if any source says so.
 - Hand fixes in `tools/overrides.json` win over everything.
