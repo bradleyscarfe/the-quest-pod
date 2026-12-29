@@ -1302,7 +1302,7 @@ function QCG:OrderActions(plan, deps, why, inGroup, unfinished, o)
             local q, of = byQuest[qid], {}
             local x = q.accept
             if not x.done and not inside[x] then
-                if inGroup[qid] then of[o.dungeon] = true end
+                if self:Get(qid, "inst") == o.dungeon then of[o.dungeon] = true end
                 for _, y in ipairs({ q.turnin, unpack(q.dos) }) do if inside[y] then of[inside[y]] = true end end
                 for area in pairs(of) do
                     if inside[area] and not givenLater(qid, area == o.dungeon and area or true) then
@@ -2516,7 +2516,7 @@ local planCache = { key = nil, sig = nil, steps = nil, number = 0 }
 -- where you left off, and not with what happens to be near: { order = { step, ... }, at = place, hub = { hub =
 -- place, spot = place, took = { [quest] = true } } }. A step is its stepKey, "|" and which of its places it is
 -- done at; a place is { map, x, y }; `hub` is the stop before the current one, if there were others there.
-local FORMULA = 4 -- goes up when routes are made in another way: an order saved before that isn't kept
+local FORMULA = 5 -- goes up when routes are made in another way: an order saved before that isn't kept
 local function savedRoute(key)
     local who = UnitGUID and UnitGUID("player") or "?"
     QCG.db.routes = QCG.db.routes or {}
@@ -2530,7 +2530,7 @@ function QCG:ForgetRoute(key)
     local r = savedRoute(key)
     r.order, r.at, r.hub, r.left, r.begun, r.fill = nil, nil, nil, nil, nil, nil
 end
--- The quests a dungeon's guide has for the experience: { [quest] = true }. `fill`: these from now on, with a new route
+-- The quests a dungeon's guide has for the experience: { [quest] = { leg = the zone, from = level } }, see pickFill (Modes.lua). `fill`: these from now on, with a new route
 -- if `anew`, or put into the one there is.
 function QCG:RouteFill(key, fill, anew)
     local r = savedRoute(key)
@@ -2833,14 +2833,17 @@ function QCG:GuideSteps()
     return out
 end
 
--- Those you can go on with. On the way to a dungeon the route has what comes later too: quests you are too low for yet,
--- what follows on them, and all that is done in the dungeon, or in another one that you aren't up to.
+-- Those you can go on with. A route that plans ahead (Modes.lua), as on the way to a dungeon, has what comes later too: quests
+-- you are too low for yet, what follows on them, and all that is done in the dungeon, or in another one that you aren't up to.
 function QCG:OpenSteps()
-    local steps = self:GuideSteps()
-    if not (self.TooLowFor and self.db.guideZone and self:TooLowFor(self.db.guideZone)) then return steps end
-    local out, shut = {}, {}
+    local steps, key = self:GuideSteps(), self.db.guideZone
+    local rules = key and self.GuideRules and self:GuideRules(key)
+    if not (rules and rules.upTo and rules.upTo(key)) then return steps end
+    local out, shut, inside = {}, {}, {}
     for _, x in ipairs(steps) do
-        local later = shut[x.qid] or x.spot and x.spot.inside and self:TooLowInside(x.spot.inside) or false
+        local area = x.spot and x.spot.inside
+        if area and inside[area] == nil then inside[area] = self:TooLowInside(area) end
+        local later = shut[x.qid] or area and inside[area] or false
         if not later and x.kind == "accept" then
             local status = self:Status(x.qid)
             later = status == "lowlevel"
@@ -2853,6 +2856,10 @@ function QCG:OpenSteps()
     end
     return out
 end
+
+-- The steps shown as what comes next: all of them, but in the guide of one dungeon only those you can go on with, as you may
+-- never get the level for the others while you follow it.
+function QCG:StepsAhead() return self:GuideMode() == "single" and self:OpenSteps() or self:GuideSteps() end
 
 -- The places to discover and the rares to look for that the route still has.
 function QCG:GuideErrands()
@@ -3063,10 +3070,9 @@ local function drawHeader()
         return
     end
     if levelling or goal then -- it takes what is worth it now, so there is nothing to count up to
-        local quests, n = {}, 0
-        for _, x in ipairs(QCG:GuideSteps()) do
-            if goal and x.spot and x.spot.inside == goal.area then break end -- what is done in the dungeon doesn't get you there
-            if not quests[x.qid] and (not goal or x.kind == "turnin") then quests[x.qid], n = true, n + 1 end
+        local quests, n = {}, goal and QCG:QuestsTo(goal) or 0
+        for _, x in ipairs(goal and {} or QCG:GuideSteps()) do
+            if not quests[x.qid] then quests[x.qid], n = true, n + 1 end
         end
         local count = n .. " " .. (n == 1 and "quest" or "quests")
         if goal and not QCG:CurrentStop() then sub:SetText(QCG:LegState())
@@ -3076,7 +3082,7 @@ local function drawHeader()
     end
     local done, total, skipped = QCG:GuideProgress(key)
     sub:SetText((mode == "dungeon" and "Dungeon guide, " or "") .. (total == 0 and "No quests to do here"
-        or done == total and string.format("All %d quests done", total) or string.format("%d of %d quests done", done, total))
+        or done == total and mode ~= "single" and string.format("All %d quests done", total) or string.format("%d of %d quests done", done, total))
         .. (skipped > 0 and ", " .. skipped .. " skipped" or ""))
     bar:SetPart(total > 0 and done / total or 1)
 end
@@ -3418,7 +3424,7 @@ function QCG:NextPlaces()
         for _, x in ipairs(s.steps) do key = key .. " " .. stepKey(x) end
         return key, map, { s }
     end
-    local onIt, after, plan = {}, stop.after or {}, self:GuidePlan(self.db.guideZone) or {}
+    local onIt, after, plan = {}, stop.after or {}, self:StepsAhead()
     for _, x in ipairs(stop.steps) do onIt[stepKey(x)] = not x.passed or nil end
     for _, x in ipairs(after) do onIt[stepKey(x)] = true end
     local function left(i) -- the others at this place come first, then the rest of the route; nil for one that is done or on now
@@ -3913,6 +3919,8 @@ end
 -- when the window fades.
 local function sections(steps, stop)
     local out, list = {}, nil
+    local later, last, all = nil, nil, nil -- for the guide of one dungeon: what you are too low for (OpensLater)
+    if QCG.OpensLater then later, last, all = QCG:OpensLater() end
     local prep = QCG:PrepItems(steps)
     if #prep > 0 then
         local lines = {}
@@ -3955,6 +3963,18 @@ local function sections(steps, stop)
     local legs, flying = QCG:TravelNow()
     if stop and #legs > 0 then trip(legs, flying, true) end
     if stop then place(stop, #legs == 0) end
+    if later and not stop then -- nothing to go on with
+        if #steps == 0 then
+            out[1] = { current = true, lines = { { icon = "check", text = "Dungeon finished", card = true,
+                note = "Every quest of " .. QCG:GuideGroup(QCG.db.guideZone).name .. (all and "" or " that you can do now") .. " is done." },
+                { choose = true } } }
+        elseif later[1] then
+            local n, level = #later[1].quests, later[1].level
+            out[1] = { current = true, lines = { { icon = "level", text = "Level " .. level .. " needed", card = true,
+                note = string.format("You are level %d. %s %s at level %d.", UnitLevel("player") or 1, last and "The last" .. (n > 1 and " " .. n or "") or n,
+                    n == 1 and "quest opens" or "quests open", level) } } }
+        end
+    end
     if list then
         list.stays = #legs == 0 and isBuying(stop, prep)
         local at = 1
@@ -3975,7 +3995,7 @@ local function sections(steps, stop)
     for _, x in ipairs(stop and stop.after or {}) do -- the others at this place come next
         if not QCG:StepDone(x) then rest[#rest + 1] = x; onIt[stepKey(x)] = true end
     end
-    for _, x in ipairs(steps) do
+    for _, x in ipairs(QCG:StepsAhead()) do
         if not onIt[stepKey(x)] then rest[#rest + 1] = x end
     end
     local at = stop and stop.spot
@@ -3984,6 +4004,15 @@ local function sections(steps, stop)
         if #ride > 0 then trip(ride) end
         place(g)
         if g.spot.cont then at = g.spot end
+    end
+    for _, group in ipairs(later or {}) do
+        local lines = {}
+        for i, x in ipairs(group.quests) do
+            local area = select(6, QCG:StarterOf(x.qid))
+            lines[i] = { icon = "accept", text = "Accept " .. painted("quest", QCG:Name(x.qid)), x = x,
+                note = giverName(x.qid) .. (area and ", " .. QCG:ZoneName(area) or "") }
+        end
+        out[#out + 1] = { title = "At level " .. group.level, lines = lines }
     end
     local skipped = QCG:SkippedIn(QCG.db.guideZone)
     if #skipped > 0 then
@@ -4006,7 +4035,7 @@ local function markActive(s)
     local first, picked
     for _, line in ipairs(s.lines) do if line.picked then picked = line.x end end
     for _, line in ipairs(s.lines) do
-        if not (line.giver or line.heading or line.skip or line.done or line.warn) then
+        if not (line.giver or line.heading or line.skip or line.choose or line.done or line.warn) then
             local inTurn = line.leg or line.x and isTalk(line.x)
             line.active = not inTurn or not first or first.choice and line.choice and first.x == line.x or false
             if line.choice and line.x == picked then line.active = line.active and line.picked or false end
@@ -4017,7 +4046,7 @@ end
 
 ---------------------------------------------------------------------- drawing
 -- The icons of the steps that go by another name than their drawing (The Pod's Widgets/Widget.lua has those).
-local ICONS = { explore = "flag", place = "flag", skycutter = "zeppelin", complete = "map" }
+local ICONS = { explore = "flag", place = "flag", skycutter = "zeppelin", complete = "map", single = "dungeon" }
 local function setIcon(tex, name)
     name = ICONS[name] or name
     Widget.SetIcon(tex, Widget.HasIcon(name) and name or "goto")
@@ -4099,8 +4128,8 @@ local function layOut(s)
         elseif line.heading then
             giver = nil
             title(line.heading)
-        elseif line.skip then
-            if list then list.skip, list.height = line.skip, list.height + GAP + Widget.CONTROL_HEIGHT end
+        elseif line.skip or line.choose then -- a button under the line before
+            if list then list.skip, list.height = line.skip or "choose", list.height + GAP + Widget.CONTROL_HEIGHT end
         else
             if giver and not line.under then giver, list, head = nil, nil, nil end -- not theirs any more
             local titled = head or not list and drawn[#drawn] and drawn[#drawn].title and drawn[#drawn].section == s
@@ -4222,7 +4251,7 @@ function QCG:SkipStep()
     skip(unpack(stepQuests(stop)))
 end
 
--- The button to leave out one quest of the step, under its line. Made when first needed.
+-- The button to leave out one quest of the step, under its line; "choose": to pick another dungeon. Made when first needed.
 function showSkip(row, qid)
     local b = row.button
     if not qid then
@@ -4230,9 +4259,12 @@ function showSkip(row, qid)
         return
     end
     if not b then
-        b = Widget.Button:New(row, { label = "", onClick = function(self) skip(self.skip) end })
+        b = Widget.Button:New(row, { label = "", onClick = function(self)
+            if self.skip == "choose" then QCG:ChooseSingle() else skip(self.skip) end
+        end })
         b:SetPoint("BOTTOMLEFT", TEXT_X - Widget.BUTTON_PAD, LINE_TOP)
         b:HookScript("OnEnter", function(self)
+            if self.skip == "choose" then return end
             local tip = Widget.Tip
             tip:Start(frame, "beside")
             QCG:QuestTooltip(tip, self.skip)
@@ -4243,7 +4275,7 @@ function showSkip(row, qid)
         row.button = b
     end
     b.skip = qid
-    b:SetLabel("Skip " .. (QCG:GroupKind(qid) or "") .. " quest")
+    b:SetLabel(qid == "choose" and "Choose another dungeon" or "Skip " .. (QCG:GroupKind(qid) or "") .. " quest")
     b:Show()
 end
 
@@ -4413,7 +4445,8 @@ function QCG:RefreshGuide()
     drawHeader()
     QCG:TendMop(sub)
     headButtons[1]:SetShown(self.db.guideZone ~= nil)
-    skipButton:SetShown(stop ~= nil)
+    skipButton:SetShown(stop ~= nil or self:GuideMode() == "single")
+    skipButton:SetEnabled(stop ~= nil)
     local right = 0
     for _, button in ipairs(headButtons) do
         button:ClearAllPoints()
@@ -4441,7 +4474,7 @@ end
 
 function rowEnter(row)
     local line = row.entry and row.entry.line
-    if not line or line.open then return end
+    if not line or line.open or line.card then return end
     local tip = Widget.Tip
     tip:Start(frame, "beside")
     local hint = "Click: point the compass here"

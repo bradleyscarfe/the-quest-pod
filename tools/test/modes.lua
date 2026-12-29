@@ -2,6 +2,7 @@
 -- in the game, and checks the rules of each. Run from the repo's root:
 --   lua5.1 tools/test/modes.lua <level|dungeon> <Alliance|Horde> [PACE="worth=0.5": other numbers to reckon with; OPTIONS="auction=on rares=on": other than its own; LIST=1: every leg; STEPS=1: every step]
 --   RACE=5: an undead, from where they start; ONLY=2437: with no other dungeon ticked than Ragefire Chasm
+--   single instead of level or dungeon: the guide of one dungeon, ONLY; START=10: from that level, and up only when nothing is open
 --   SAVE=<folder>: keeps how the character is at each level there; FROM=<file>: goes on from one of those
 local mode, side = arg[1], arg[2]
 local RACES = { [5] = { 'return "Undead", "Scourge", 5', "{ 1420, 30, 71 }" } } -- others start with their side's first race
@@ -67,7 +68,7 @@ local function enter(area)
     end
     for _, x in ipairs(QCG:GuideSteps()) do
         if x.kind == "accept" and QCG.Quests[x.qid][F.inst] == area and not (x.spot and x.spot.inside) then
-            check(opensThere(x.qid), "went in without", x.qid, QCG:Name(x.qid))
+            check(opensThere(x.qid) or mode == "single" and QCG:Status(x.qid) ~= "available", "went in without", x.qid, QCG:Name(x.qid))
         end
     end
 end
@@ -119,10 +120,10 @@ local function act(x)
         check(#LOG <= C_QuestLog.GetMaxNumQuestsCanAccept(), "the quest log is full")
     elseif x.fetch then BAGS[x.target.item] = x.target.count
     elseif x.kind == "do" then
-        x.done = true
+        x.done, SOME[QCG.StepKey(x)] = true, true
         local left = false
         for _, y in ipairs(QCG:GuideSteps()) do left = left or y.kind == "do" and y.qid == x.qid and not y.done end
-        if not left then READY[x.qid] = true else SOME = SOME or {}; SOME[x] = true end
+        if not left then READY[x.qid] = true end
     else
         for n, q in ipairs(LOG) do if q == x.qid then table.remove(LOG, n); break end end
         FLAGGED[x.qid] = true
@@ -138,15 +139,19 @@ local function act(x)
         toLevel(up)
     end
 end
-local done = QCG.StepDone
-function QCG:StepDone(x) return x.done or SOME and SOME[x] or done(self, x) end
+-- What was done of a quest stays done, also in a route that is made anew.
+SOME = {}
+local done, objective = QCG.StepDone, QCG.ObjectiveDone
+function QCG:StepDone(x) return x.done or SOME[QCG.StepKey(x)] or done(self, x) end
+function QCG:ObjectiveDone(qid, target) return SOME[QCG.StepKey({ kind = "do", qid = qid, target = target })] or objective(self, qid, target) end
 
 toLevel(1)
 for k, v in (os.getenv("OPTIONS") or ""):gmatch("(%w+)=(%w+)") do QCG.db.options[mode][k] = v == "on" end
-QCG:StartGuide(mode); runTimers()
+local ONLY = tonumber(os.getenv("ONLY") or "")
+if mode == "single" then toLevel(tonumber(os.getenv("START") or 1)) end
+QCG:StartGuide(mode, mode == "single" and "o" .. ONLY or nil); runTimers()
 -- The dungeon quests this character can do in its life: none of them may be lost on the way.
 local mine = {}
-local ONLY = tonumber(os.getenv("ONLY") or "")
 if ONLY then for area in pairs(QCG.Dungeons) do QCG:ChooseDungeon(area, area == ONLY) end end
 local function shown(qid)
     for _, cat in ipairs(QCG.CATEGORIES) do
@@ -154,13 +159,14 @@ local function shown(qid)
     end
     return true
 end
+local own = LEVEL
 LEVEL = 60; QCG:Resync()
 for qid, q in pairs(QCG.Quests) do
     local d = QCG.Dungeons[q[F.inst] or 0]
     if d and not d[2] and (not ONLY or q[F.inst] == ONLY) and shown(qid) and QCG:CanStillDo(qid) then mine[#mine + 1] = qid end
 end
 table.sort(mine)
-LEVEL = 1; QCG:Resync(); runTimers()
+LEVEL = own; QCG:Resync(); runTimers()
 if os.getenv("FROM") then
     local was = dofile(os.getenv("FROM"))
     LOG, READY, FLAGGED, BAGS, here = was.log, was.ready, was.flagged, was.bags, was.here
@@ -184,6 +190,21 @@ while steps < 20000 do
     local x = QCG:OpenSteps()[1]
     if ONLY and not key and #QCG:GuideSteps() == 0 then break end
     if x then act(x); idle = 0
+        if mode == "single" and x.kind == "accept" and QCG:Get(x.qid, "inst") ~= ONLY then -- it goes on after the dungeon, or it is there for one that does or is
+            local after = false
+            for _, qid in ipairs(QCG:GuideGroup(QCG.db.guideZone).quests) do after = after or qid == x.qid end
+            check(after or x.why and (x.why:find("^Needed for") or x.why:find("^Breadcrumb to") or x.why:find("^Closed by") or x.why:find("^Hand in before") or x.why:find("^Only while")),
+                "nothing to do with the dungeon:", x.qid, QCG:Name(x.qid), tostring(x.why))
+            if os.getenv("STEPS") then io.write("       ", after and "goes on after it" or x.why or "", "\n") end
+        end
+    elseif mode == "single" then
+        if #QCG:GuideSteps() == 0 then break end
+        local later = QCG:OpensLater()
+        if not check(later[1] ~= nil, "nothing to go on with, and no level for it") and not later[1] then break end
+        local names = {}
+        for i, y in ipairs(later[1].quests) do names[i] = QCG:Name(y.qid) end
+        io.write(("  level %d, level %d needed for %s\n"):format(LEVEL, later[1].level, table.concat(names, ", ")))
+        toLevel(later[1].level)
     elseif not key then
         if mode == "level" then io.write("no more legs at level ", LEVEL, ": ", tostring(QCG:LegState()), "\n"); break end
         if LEVEL >= 60 then break end

@@ -16,6 +16,14 @@
 - Dark or light: under General in that menu, now for all of the addons at once. Light stays on if you had it on. There is also a switch for the animations.
 - Guide setup: it opens from the Guide page of the settings, instead of from a button beside the X.
 
+### Playtest changes (Dec 29)
+
+- The kinds of guide have new names and a new order: Speed levelling (was Levelling), Completionist, Dungeon levelling (was Dungeon quests), Dungeon quests (new) and Endgame, which is grey: it comes later. Guides you have open stay as they are, under their new name.
+- New guide, Dungeon quests: all quests of one dungeon, with the chains that lead to them and go on after them, and nothing else. Choose it, press Next and click a dungeon or a raid in the list. It doesn't level you up: what you are too low for is listed under "At level 16" and so on, and when nothing is left to do it says which level you need. It waits with going in for a quest that opens within two levels. For what opens later you go in again. When all is done you can choose another dungeon. Each dungeon gets a tab of its own.
+- Dungeon levelling, experience: when its dungeon's quests don't give enough, it now chooses quests the way Speed levelling does: the zone that gives the most experience for the time, from where you are at that level, with quests that are close together and the chains there. No more trips for a single quest while the others beside it are left. It goes to the dungeon's own quests once there are a few to do together.
+- Dungeon levelling, chains: a chain that starts in a dungeon or goes through it goes on afterwards, to its last quest. What you are too low for is done on the way to the next dungeon, once you are up to it. What goes on in another dungeon belongs to the guide of that one. The dungeon list counts these quests too.
+- Speed levelling: the zone you are in no longer has to make up for the way to a new zone when you start, so it begins where you are more often.
+
 ### Playtest changes (Dec 28, fourth patch)
 
 - Clean up: the mop now does it at once, without a window. The first click abandons every grey quest that no open guide needs and that isn't ready to turn in, and destroys the first old quest item. Each click after that destroys the next. The mop's tooltip lists what goes. While items are left the mop is red and the line beside it says how many. With nothing to clean up it is off.

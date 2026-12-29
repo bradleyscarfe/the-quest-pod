@@ -2281,17 +2281,10 @@ do -- the guide setup: the kind of guide, its options, the dungeons, and where t
     assert(window.actions.shown and window.actions.note:GetText():find("quests done"), "the quest list doesn't say how many are done")
     QCG:ToggleOptions(); assert(on("Maps"), "not the page of settings you were on last")
     assert(not window.actions.shown, "still the quest list's bottom section")
-    -- Dark or light is The Pod's, for all addons: it asks first, and the interface has to load again.
+    -- The Pod's own page, for all addons. The colours are dark, with nothing to choose.
     button("General")
-    local reloads = 0
-    ReloadUI = function() reloads = reloads + 1 end
-    local Pod = QCG.UI
-    assert(Pod.GetTheme() == "dark" and db.theme == nil, "it doesn't start dark")
-    button("Dark"); assert(not (ThePodDialog and ThePodDialog.shown), "asks to change to what it is")
-    button("Light"); assert(ThePodDialog.shown and ThePodDialog.dialog.title:GetText() == "Change to light?" and Pod.GetTheme() == "dark", "it doesn't ask first")
-    button("Cancel"); assert(not ThePodDialog.shown and reloads == 0 and Pod.GetTheme() == "dark", "changed though it was cancelled")
-    button("Light"); button("Reload"); assert(reloads == 1 and Pod.GetTheme() == "light", "it doesn't change")
-    Pod.SetTheme("dark"); ReloadUI = nil
+    assert(QCG.UI.GetTheme() == "dark" and db.theme == nil, "it isn't dark")
+    assert(not pcall(button, "Light"), "there is a choice of colours")
     QCG:ToggleOptions(); assert(on("Maps"), "the settings don't open from The Pod's page")
     QCG:ToggleOptions(); assert(not on("Maps"), "the settings don't close")
     LEVEL = level; fire("PLAYER_LEVEL_UP", level); runTimers()
@@ -2330,19 +2323,8 @@ do -- how far a guide is: what is done of it moves from one side of the count to
     io.write("progress: ", counted, " quests counted, ", elsewhere, " of them from other zones\n")
 end
 
-do -- the look: both sets of colours are whole, what is made has them, and every picture of ours that was used is there
-    local Widget, n = QCG.UI.Widget, 0
-    local dark = {}
-    for name, c in pairs(Widget.COLORS) do dark[name] = { c[1], c[2], c[3] } end
-    Widget.SetTheme("light")
-    local other = 0
-    for name, c in pairs(Widget.COLORS) do
-        local was = assert(dark[name], "only in light: " .. name)
-        if was[1] ~= c[1] or was[2] ~= c[2] or was[3] ~= c[3] then other = other + 1 end
-    end
-    assert(other > 10, "light is hardly another set of colours")
-    Widget.SetTheme("dark")
-    for name, c in pairs(Widget.COLORS) do local was = dark[name]; assert(was[1] == c[1] and was[2] == c[2] and was[3] == c[3], "not the colour it was: " .. name) end
+do -- the look: every picture of ours that was used is there
+    local n = 0
     for path in pairs(pictures) do
         local addon, name = path:match("^Interface\\AddOns\\([^\\]+)\\(.+)$")
         if addon == "TheQuestPod" or addon == "ThePod" then
@@ -2353,5 +2335,5 @@ do -- the look: both sets of colours are whole, what is made has them, and every
         end
     end
     assert(n > 10, "only " .. n .. " pictures were used")
-    io.write("look: ", other, " colours differ in light, ", n, " pictures of ours, all there\n")
+    io.write("look: ", n, " pictures of ours, all there\n")
 end

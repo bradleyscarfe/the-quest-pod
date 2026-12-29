@@ -42,6 +42,7 @@ local DEFAULTS = {
     options = {
         complete = { elite = true, auction = true, skipLow = false, rares = true, places = true },
         dungeon = { elite = false, auction = true, skipLow = false, rares = false, places = false },
+        single = { elite = false, auction = true, skipLow = false, rares = false, places = false },
         level = { elite = false, auction = false, skipLow = false, rares = false, places = false },
     },
     -- the quest list, which is only for looking: the kinds of quests, and how far you are with them
@@ -396,7 +397,7 @@ local function greenRange(level)
     return (level <= 39 and 5 + floor(level / 10) or level <= 59 and 1 + floor(level / 5) or 9) - 1
 end
 function QCG:IsGrey(qid)
-    local level, own = self:Get(qid, "level") or 0, UnitLevel("player") or 1
+    local level, own = self:Get(qid, "level") or 0, self:OwnLevel()
     return level > 0 and level < own - greenRange(own)
 end
 -- Whether the guide leaves a quest out as too low for you. One you have stays.
@@ -466,11 +467,11 @@ local function skips()
 end
 function QCG:SkipQuest(qid, guide) skips()[qid] = guide .. (self:IsLogComplete(qid) and "+" or ""); forget() end
 function QCG:UnskipQuest(qid) skips()[qid] = nil; forget() end
+local SKIPPED_IN = { d = "dungeon", f = "dungeon", o = "single", l = "level" } -- the kind of guide, by how its keys begin
 function QCG:IsSkipped(qid)
     local guide = skips()[qid]
     -- What was skipped in one kind of guide (Modes.lua) isn't in another.
-    local kind = guide and guide:sub(1, 1)
-    if guide and self.db.guideMode ~= ((kind == "d" or kind == "f") and "dungeon" or kind == "l" and "level" or nil) then return false end
+    if guide and self.db.guideMode ~= SKIPPED_IN[guide:sub(1, 1)] then return false end
     return guide ~= nil and (guide:sub(-1) == "+" or not self:IsLogComplete(qid))
 end
 function QCG:SkippedIn(guide)
@@ -850,7 +851,7 @@ local function givenToYou(qid)
 end
 
 -- Whether this character can do a quest, now or later: at a higher level, or once what it needs is done.
-local canDo = {}
+local canDo, canDoNow = {}, nil -- canDoNow: the same, as things are
 function QCG:CanStillDo(qid)
     if canDo[qid] ~= nil then return canDo[qid] end
     canDo[qid] = false -- for one that comes back to itself
@@ -1213,9 +1214,17 @@ end
 local pending, logChanged = false, false
 QCG.changes = 0 -- goes up whenever something changed that a quest's status depends on
 local asLevel, ownLevel -- the level you are taken to be, when that isn't your own (see TakeLevel), and your own meanwhile
+local ahead, marked -- a time to come that things are taken to be at (see TakeAhead), and the quests that count as done for it
+canDoNow = canDo
 -- The answers for the kind of guide and the level that hold now: each has its own, so that going from one to another
 -- and back costs nothing.
 local function pickCache()
+    if ahead then
+        if ahead.changes ~= QCG.changes then ahead.changes, ahead.status, ahead.reason, ahead.can = QCG.changes, {}, {}, {} end
+        statusCache, reasonCache, canDo = ahead.status, ahead.reason, ahead.can
+        return
+    end
+    canDo = canDoNow
     local key = (QCG.db and QCG.db.guideMode or "complete") .. (asLevel or "")
     local c = caches[key]
     if not c then
@@ -1226,7 +1235,7 @@ local function pickCache()
 end
 function forget()
     QCG.changes = QCG.changes + 1
-    wipe(canDo)
+    wipe(canDoNow)
     for _, c in pairs(caches) do wipe(c.status); wipe(c.reason) end
     pickCache()
 end
@@ -1264,6 +1273,22 @@ function QCG:AsLevel(level, fn)
     if not ok then error(a, 0) end
     return a, b, c
 end
+
+--[[ From now on things are as they will be at a time to come: { level = the level you have by then, done = { [quest] = true }
+that you have handed in by then }; nil: as they are. For a guide that works out what to do from there on (pickFill in
+Modes.lua), which sees to it that they are as they are again before anything else runs. ]]--
+function QCG:TakeAhead(time)
+    if time == ahead then return end
+    for _, qid in ipairs(marked or {}) do completed[qid] = nil end
+    ahead, marked = time, {}
+    for qid in pairs(time and time.done or {}) do
+        if not completed[qid] then completed[qid] = true; marked[#marked + 1] = qid end
+    end
+    self:TakeLevel(time and time.level)
+    pickCache()
+end
+-- Your level, or the one you have at that time.
+function QCG:OwnLevel() return ahead and ahead.level or UnitLevel("player") or 1 end
 
 function QCG:Invalidate()
     forget()
