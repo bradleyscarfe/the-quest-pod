@@ -31,7 +31,7 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
        You go into a dungeon at the level all of its quests can be done, with every one that is given outside in your log.
        A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
      - Dungeon quests: one dungeon, with the same chains and nothing else. There are no other steps: a click in the list of
-       dungeons starts it. It goes by the levels the game asks for and lists what you are too low for by level. It only waits
+       dungeons and raids starts it. It goes by the levels the game asks for and lists what you are too low for by level. It only waits
        with going in for a quest that opens within two levels.
      - Endgame comes later.
   2. Options, kept for each kind of guide: elite and group quests, the auction house, skipping quests you have

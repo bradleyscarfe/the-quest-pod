@@ -158,7 +158,7 @@ do -- The guide for one dungeon: picked in a list, a tab for each, and what it s
     press(labelled("Back")); is(TheQuestPodSetup.title:GetText(), "Guide setup", "back"); press(labelled("Next"))
     local list, raids = QCG:AsMode("single", function() return QCG:DungeonList(true) end), 0
     for i, d in ipairs(list) do if d.raid then raids = raids + 1 end; assert(i == 1 or list[i - 1].level <= d.level, "not by level") end
-    is(raids, 0, "raids in the list")
+    is(raids, 7, "raids in the list")
     press(rowOf(1581))
     is(QCG:GuideMode() .. db.guideZone, "singleo1581", "a click starts its guide"); is(TheQuestPodSetup.shown and true or false, false, "the list stays open")
     is(db.dungeons == nil or db.dungeons[1581] == nil, true, "it ticks the dungeon for the other guide")

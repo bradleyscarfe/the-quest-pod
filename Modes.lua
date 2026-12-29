@@ -948,7 +948,8 @@ local function tally(area)
     return quests, done
 end
 -- The dungeons that have quests for you, easiest first: { { area, name, raid, level, quests, done, chosen } }. The quests are
--- its own and those its chains go on with. `single`: for the guide of one, whatever you ticked; without the raids.
+-- its own and those its chains go on with. Raids come after the dungeons. `single`: for the guide of one, whatever you ticked,
+-- with the raids among the others by their level.
 function QCG:DungeonList(single)
     local out = {}
     local function look(area, d)
@@ -958,10 +959,10 @@ function QCG:DungeonList(single)
         out[#out + 1] = { area = area, name = self:DungeonName(area), raid = d[2], level = level, middle = middle, quests = quests, done = done, chosen = ticked(area) }
     end
     for area, d in pairs(self.Dungeons) do
-        if not single then look(area, d) elseif not d[2] then asOnly(area, function() look(area, d) end) end
+        if single then asOnly(area, function() look(area, d) end) else look(area, d) end
     end
     table.sort(out, function(a, b)
-        if a.raid ~= b.raid then return not a.raid end
+        if not single and a.raid ~= b.raid then return not a.raid end
         if a.level ~= b.level then return a.level < b.level end
         if a.middle ~= b.middle then return a.middle < b.middle end
         return a.name < b.name
