@@ -2,8 +2,8 @@
 
 Called Quest Completion Guide until 2026-12-23, and The Quest One until 2026-12-26.
 
-A WoW Forever addon for finishing every quest on one character. It also has a
-guide for every dungeon quest and one for levelling fast. It will show every quest you still have
+A WoW Forever addon for finishing every quest on one character. It also has
+guides for dungeon quests and one for levelling fast. It will show every quest you still have
 on the map and in a list, then walk you through them so no breadcrumb is
 missed, every chain is finished, every drop item is collected, and every
 leftover quest item can be destroyed once its quest is done.
@@ -19,25 +19,30 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
 
 - `/quest` opens the guide setup, the one place a guide is started (`/qcg`, from the addon's first name, does the same). Its steps:
   1. The kind of guide:
-     - Completionist: zone by zone, every quest, no breadcrumb skipped. The one described below.
-     - Dungeon quests: every quest of the dungeons you choose, with the chains that unlock them wherever those are, breadcrumbs
-       included. Those are the route, from the first step to the dungeon itself, also the ones you are a level short of: the
-       guide goes for each as soon as it opens. Their XP is added up ahead, and other quests only fill in what is missing for
-       the level, near you or where the chains go. What is done within 250 yards of there joins too.
-       You go into a dungeon at the level all of its quests can be done, with every one that is given outside in your log.
-       A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
-     - Levelling: quests only, picked for XP per hour, the way there counted in. It leaves out what isn't worth its
+     - Speed levelling: quests only, picked for XP per hour, the way there counted in. It leaves out what isn't worth its
        time: far trips for one quest, long chains, mobs well above you. When another zone is clearly better it finishes
        what you have taken and moves on. It ends at the highest level.
+     - Completionist: zone by zone, every quest, no breadcrumb skipped. The one described below.
+     - Dungeon levelling: every quest of the dungeons you choose, with the chains that unlock them wherever those are, breadcrumbs
+       included, and with what those chains go on with after the dungeon, to the last quest. Those are the route, also the ones
+       you are a level short of: the guide goes for them once a few are open. Their XP is added up ahead, and what is missing
+       for the level comes from the zone that Speed levelling would choose from there. What is done within 250 yards of the
+       chains joins too.
+       You go into a dungeon at the level all of its quests can be done, with every one that is given outside in your log.
+       A chain quest waits while it is more than three levels above you or in another dungeon you are too low for.
+     - Dungeon quests: one dungeon, with the same chains and nothing else. There are no other steps: a click in the list of
+       dungeons starts it. It goes by the levels the game asks for and lists what you are too low for by level. It only waits
+       with going in for a quest that opens within two levels.
+     - Endgame comes later.
   2. Options, kept for each kind of guide: elite and group quests, the auction house, skipping quests you have
      outlevelled (grey ones that no other quest needs), rares, and exploring the zone.
-  3. For a dungeon guide, which dungeons. They are ticked to begin with, raids aren't.
+  3. For Dungeon levelling, which dungeons. They are ticked to begin with, raids aren't.
   4. Where to begin, with the best for your level first: for the completionist the zones with the most to do around your
      level, or any zone, dungeon, class or profession from the list; for levelling the zones that give the most XP per
-     hour, as reckoned; for dungeons the ones closest to your level, or which one is next. Levelling and dungeon guides go on to the next by themselves.
+     hour, as reckoned; for dungeons the ones closest to your level, or which one is next. Speed levelling and Dungeon levelling go on to the next by themselves.
   Nothing is kept of how far a guide was: it is worked out from your quests as they are now.
-- You can have several guides open, each with a tab at the top of the guide window: as many zones as you like, and one levelling
-  and one dungeon guide. The + after the tabs starts another in the setup; choosing a zone that is open already goes to its tab.
+- You can have several guides open, each with a tab at the top of the guide window: as many zones and
+  single dungeons as you like, and one each of Speed levelling and Dungeon levelling. The + after the tabs starts another in the setup; choosing a zone that is open already goes to its tab.
   Click a tab to go on with that guide: the route, the maps, the compass and the automation all go by the tab you are on.
   The X on a tab closes it, and so does a middle-click. When they don't all fit, the arrow after the tabs lists every one.
 - `/quest quests` opens the quest list, a page of the options menu. It is only for looking: every quest your character can ever do, completed ones too. It
@@ -58,7 +63,7 @@ It needs [The Pod](https://github.com/bradleyscarfe/the-pod), the addon with wha
   - Go through gossip: when there is only one thing to say, or only one for a quest. Not in dungeons.
   - Take flights: at a flight master, to where the guide goes next. It opens the flight map when the guide needs to see it.
 - Under the tabs the guide counts its quests that are done, also those that lead there from other zones. A quest counts
-  once it is handed in. Levelling only says how many are worth doing here now.
+  once it is handed in. Speed levelling only says how many are worth doing here now.
 - A step is one thing: one person to talk to, one object to use or one place to go. The name is
   the step's header, with a line for each quest to take or hand in there. Only objectives you
   kill, loot or gather for at the same time share a step. Those whose mobs are along the way to
@@ -201,7 +206,7 @@ list, tooltips and map pins. The tests and previews expect The Pod in a folder `
 `THE_POD` says. `python3 tools/test/preview.py m1452 out.png` draws the guide (add a scenario
 and `ThePodOptions` for the settings and the quest list, and `THEME=light` before it for light) to look at without the game.
 `tools/test/formula.lua` checks the route of every guide against the rules above, `tools/test/zones.lua` plays every
-guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60 (on the XP of their quests alone, with no dungeon quest lost),
+guide to the end, `tools/test/modes.lua` plays the dungeon and levelling guides from level 1 to 60 (on the XP of their quests alone, with no dungeon quest lost) or the guide of one dungeon,
 `tools/test/whole.lua` one character through the whole game, `tools/test/tabs.lua` opens, changes between and closes several guides, `tools/test/flights.lua` tries which flight paths you know, and `tools/test/talk.lua` tries the automation with quest
 givers and flight masters, `tools/test/window.lua` tries where the windows are, the fading, the item buttons and the game's tracker, `tools/test/order.lua` what happens when you don't keep to the guide, and `tools/test/first.lua` every breadcrumb and every item a quest needs first; how to run each is at its top.
 
